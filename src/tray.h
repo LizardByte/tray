@@ -79,6 +79,9 @@ extern "C" {
 
   /**
    * @brief Update the tray icon and menu.
+   *
+   * Updating labels, flags, callbacks or notifications preserves existing menu actions.
+   * Changing the number or kind of items rebuilds the affected menu level.
    * @param tray The tray to update.
    */
   void tray_update(struct tray *tray);

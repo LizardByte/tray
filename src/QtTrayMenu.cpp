@@ -3,6 +3,7 @@
  * @brief Definitions for Qt tray menu implemenation
  */
 // standard includes
+#include <cstring>
 #include <filesystem>
 
 // qt includes
@@ -10,6 +11,7 @@
 #include <QDebug>
 #include <QMouseEvent>
 #include <QStyle>
+#include <QtAlgorithms>
 
 // conditional includes
 #ifdef TRAY_ENABLE_TEST_HOOKS
@@ -30,6 +32,28 @@
 #endif
 
 namespace {
+  /**
+   * @brief Check the number and kinds of actions at this level. Each submenu checks its own layout.
+   * @param actions Current Qt actions in display order.
+   * @param items New menu description.
+   * @return True when all actions can be updated in place.
+   */
+  bool matchesLayout(const QList<QAction *> &actions, const tray_menu *items) {
+    for (const auto *action : actions) {
+      if (!items || !items->text) {
+        return false;
+      }
+      if (action->isSeparator() != (std::strcmp(items->text, "-") == 0)) {
+        return false;
+      }
+      if (!action->isSeparator() && (action->menu() != nullptr) != (items->submenu != nullptr)) {
+        return false;
+      }
+      ++items;
+    }
+    return !items || !items->text;
+  }
+
 #ifdef TRAY_ENABLE_TEST_HOOKS
   constexpr int DEFAULT_PANEL_THICKNESS = 24;
   constexpr int CURSOR_POSITION_POLL_INTERVAL_MS = 10;
@@ -151,7 +175,13 @@ int QtTrayMenu::init(struct tray *tray, const bool notification, [[maybe_unused]
   connect(this, &QtTrayMenu::exit, this, &QtTrayMenu::onExitRequested);
   connect(this, &QtTrayMenu::showMenu, this, &QtTrayMenu::onShowMenu);
 
-  updateMenu(tray->menu);
+  trayTopMenu = std::make_unique<QMenu>();
+#if defined(_WIN32)
+  connect(trayTopMenu.get(), &QMenu::aboutToShow, this, []() {
+    tray_qt::windows::sync_color_scheme();
+  });
+#endif
+  updateMenu(*trayTopMenu, tray->menu);
 
   trayIcon->setContextMenu(trayTopMenu.get());
   trayIcon->show();
@@ -173,7 +203,7 @@ void QtTrayMenu::onUpdate(struct tray *tray, const bool notify) {
   }
   trayIcon->setToolTip(QString::fromUtf8(trayStruct->tooltip));
 
-  updateMenu(trayStruct->menu);
+  updateMenu(*trayTopMenu, trayStruct->menu);
   if (notify) {
     createNotification();
   }
@@ -223,39 +253,42 @@ void QtTrayMenu::onExitRequested() {
   }
 }
 
-void QtTrayMenu::updateMenu(struct tray_menu *items) {
-  // Create and setup new tray menu instance
-  auto newTrayTopMenu = std::make_unique<QMenu>();
-#if defined(_WIN32)
-  connect(newTrayTopMenu.get(), &QMenu::aboutToShow, this, []() {
-    tray_qt::windows::sync_color_scheme();
-  });
-#endif
-  trayIcon->setContextMenu(newTrayTopMenu.get());
-  // Fill new tray menu instance
-  createMenu(items, newTrayTopMenu.get());
-  trayTopMenu = std::move(newTrayTopMenu);
-}
+void QtTrayMenu::updateMenu(QMenu &menu, struct tray_menu *items) {
+  // A D-Bus menu client may keep sending clicks to the IDs exported at startup.
+  // Keep the root menu registered and only rebuild levels whose structure changed.
+  const auto actions = menu.actions();
+  const bool reuse = matchesLayout(actions, items);
+  if (!reuse) {
+    // clear() removes actions, but submenus created by addMenu() belong to the parent menu.
+    menu.clear();
+    qDeleteAll(menu.findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly));
+  }
 
-void QtTrayMenu::createMenu(struct tray_menu *items, QMenu *menu) {
-  while (items && items->text) {
-    if (strcmp(items->text, "-") == 0) {
-      menu->addSeparator();
-    } else {
-      auto *action = menu->addAction(QString::fromUtf8(items->text));
-      action->setDisabled(items->disabled == 1);
-      action->setCheckable(items->checkbox == 1);
-      action->setChecked(items->checked == 1);
-      action->setProperty("tray_menu_item", QVariant::fromValue((void *) items));
-      connect(action, &QAction::triggered, this, &QtTrayMenu::onMenuItemTriggered);
-      if (items->submenu) {
-        const auto submenu = new QMenu(menu);
-        createMenu(items->submenu, submenu);
-        action->setMenu(submenu);
+  int index = 0;
+  for (auto *item = items; item && item->text; ++item, ++index) {
+    if (std::strcmp(item->text, "-") == 0) {
+      if (!reuse) {
+        menu.addSeparator();
       }
-      menu->addAction(action);
+      continue;
     }
-    items++;
+
+    const auto text = QString::fromUtf8(item->text);
+    QAction *action = nullptr;
+    if (reuse) {
+      action = actions.at(index);
+      action->setText(text);
+    } else {
+      action = item->submenu ? menu.addMenu(text)->menuAction() : menu.addAction(text);
+      connect(action, &QAction::triggered, this, &QtTrayMenu::onMenuItemTriggered);
+    }
+    action->setDisabled(item->disabled == 1);
+    action->setCheckable(item->checkbox == 1);
+    action->setChecked(item->checked == 1);
+    action->setProperty("tray_menu_item", QVariant::fromValue(static_cast<void *>(item)));
+    if (item->submenu) {
+      updateMenu(*action->menu(), item->submenu);
+    }
   }
 }
 
