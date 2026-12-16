@@ -48,6 +48,7 @@ target_include_directories(${PROJECT_NAME}
         "${CMAKE_CURRENT_SOURCE_DIR}/..")
 target_link_libraries(${PROJECT_NAME}
         ${TEST_LIBS}
+        Qt${TRAY_QT_VERSION}::Widgets
         tray::tray
         lizardbyte::test_support
         gtest
