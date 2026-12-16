@@ -457,14 +457,20 @@ TEST_F(TrayQtCoverageTest, HandlesChangedSubmenusSeparatorsAndEmptyMenus) {
   InitTray();
   const auto menu = FindMenu();
   ASSERT_TRUE(menu);
+  const QPointer<QMenu> oldSubmenu = menu->actions().at(2)->menu();
+  ASSERT_TRUE(oldSubmenu);
+  menuItems[2].submenu = nullptr;
+  tray_update(trayData);
+  ASSERT_TRUE(menu);
+  EXPECT_TRUE(oldSubmenu.isNull());
+  EXPECT_EQ(menu->actions().at(2)->menu(), nullptr);
+
   menuItems[1].text = "New item";
   menuItems[1].cb = menu_item_cb;
-  menuItems[2].submenu = nullptr;
   tray_update(trayData);
   ASSERT_TRUE(menu);
   ASSERT_EQ(menu->actions().size(), 5);
   EXPECT_FALSE(menu->actions().at(1)->isSeparator());
-  EXPECT_EQ(menu->actions().at(2)->menu(), nullptr);
   tray_simulate_menu_item_click(1);
   EXPECT_EQ(menu_callback_count(), 1);
 
