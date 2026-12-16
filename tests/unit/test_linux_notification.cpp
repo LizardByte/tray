@@ -3,7 +3,9 @@
   #include "tests/conftest.cpp"
 
   // standard includes
+  #include <array>
   #include <memory>
+  #include <string>
 
   // qt includes
   #include <QDBusError>
@@ -76,13 +78,13 @@ TEST(LinuxNotificationTest, RoutesOnlyTheCurrentDefaultActionOnAPrivateBus) {
   }
 
   int argc = 3;
-  char name[] = "tray-test";
-  char platform[] = "-platform";
-  char offscreen[] = "offscreen";
-  char *argv[] = {name, platform, offscreen, nullptr};
+  std::string name = "tray-test";
+  std::string platform = "-platform";
+  std::string offscreen = "offscreen";
+  std::array<char *, 4> argv {name.data(), platform.data(), offscreen.data(), nullptr};
   std::unique_ptr<QGuiApplication> app;
   if (!QCoreApplication::instance()) {
-    app = std::make_unique<QGuiApplication>(argc, argv);
+    app = std::make_unique<QGuiApplication>(argc, argv.data());
   }
   PrivateBus session;
   session.daemon.start(executable, {"--session", "--nofork", "--print-address=1"});
@@ -98,21 +100,21 @@ TEST(LinuxNotificationTest, RoutesOnlyTheCurrentDefaultActionOnAPrivateBus) {
   int clicks = 0;
   int dismissed = 0;
   int fallbacks = 0;
-  QObject::connect(&notification, &tray_qt::Notification::activated, [&]() {
+  QObject::connect(&notification, &tray_qt::Notification::activated, [&clicks]() {
     ++clicks;
   });
-  QObject::connect(&notification, &tray_qt::Notification::dismissed, [&]() {
+  QObject::connect(&notification, &tray_qt::Notification::dismissed, [&dismissed]() {
     ++dismissed;
   });
-  const auto send = [&]() {
-    notification.show("Pairing", "One & two", "mail-message-new", 10000, [&]() {
+  const auto send = [&notification, &fallbacks]() {
+    notification.show("Pairing", "One & two", "mail-message-new", 10000, [&fallbacks]() {
       ++fallbacks;
     });
   };
-  const auto delivered = [&]() {
+  const auto delivered = [&notification]() {
     return notification.findChild<QDBusPendingCallWatcher *>() == nullptr;
   };
-  const auto click = [&](uint id, const QString &key) {
+  const auto click = [&server](uint id, const QString &key) {
     auto signal = QDBusMessage::createSignal(path, service, "ActionInvoked");
     EXPECT_TRUE(server.send(signal << id << key));
   };
@@ -137,7 +139,7 @@ TEST(LinuxNotificationTest, RoutesOnlyTheCurrentDefaultActionOnAPrivateBus) {
   auto close = QDBusMessage::createSignal(path, service, "NotificationClosed");
   ASSERT_TRUE(server.send(close << 2u << 2u));
   click(2, "default");
-  ASSERT_TRUE(waitFor([&]() {
+  ASSERT_TRUE(waitFor([&dismissed]() {
     return dismissed == 1;
   }));
   EXPECT_EQ(clicks, 0);
@@ -147,7 +149,7 @@ TEST(LinuxNotificationTest, RoutesOnlyTheCurrentDefaultActionOnAPrivateBus) {
   ASSERT_TRUE(waitFor(delivered));
   click(3, "default");
   click(3, "default");
-  ASSERT_TRUE(waitFor([&]() {
+  ASSERT_TRUE(waitFor([&clicks]() {
     return clicks == 1;
   }));
   EXPECT_FALSE(notification.active());
@@ -170,7 +172,7 @@ TEST(LinuxNotificationTest, RoutesOnlyTheCurrentDefaultActionOnAPrivateBus) {
   ASSERT_TRUE(waitFor(delivered));
   EXPECT_TRUE(notification.active());
   ASSERT_TRUE(server.unregisterService(service));
-  ASSERT_TRUE(waitFor([&]() {
+  ASSERT_TRUE(waitFor([&dismissed]() {
     return dismissed == 2;
   }));
   EXPECT_FALSE(notification.active());
@@ -179,7 +181,7 @@ TEST(LinuxNotificationTest, RoutesOnlyTheCurrentDefaultActionOnAPrivateBus) {
 TEST(LinuxNotificationTest, FallsBackImmediatelyWithoutABus) {
   tray_qt::Notification notification(QDBusConnection("tray-test-disconnected"));
   bool fallback = false;
-  notification.show("Title", "Body", {}, 10000, [&]() {
+  notification.show("Title", "Body", {}, 10000, [&fallback]() {
     fallback = true;
   });
   EXPECT_TRUE(fallback);

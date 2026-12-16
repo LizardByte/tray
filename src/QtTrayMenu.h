@@ -90,10 +90,11 @@ public:
    * @param title popup title
    * @param msg popup message
    * @param callback tray message callback function
-   * @param icon popup icon
+   * @param icon Qt message icon to use when no file or theme name is supplied
    * @param msecs popup display duration
+   * @param iconPath Optional icon file or theme name overriding the Qt message icon.
    */
-  void showMessage(const QString &title, const QString &msg, std::function<void()> callback = nullptr, QSystemTrayIcon::MessageIcon icon = QSystemTrayIcon::Information, int msecs = 10000);
+  void showMessage(const QString &title, const QString &msg, std::function<void()> callback = nullptr, QSystemTrayIcon::MessageIcon icon = QSystemTrayIcon::Information, int msecs = 10000, const QString &iconPath = {});
 
   /**
    * @brief Show tray message popup
@@ -187,16 +188,6 @@ private:
   bool blockingEventLoop = false;
   bool useTemplateIcon = false;  ///< Whether the macOS menu bar icon uses template rendering.
   struct tray_menu *getTrayMenuItem(const QAction *action);
-  /**
-   * @brief Associate a callback with the current message and select its delivery backend.
-   * @param title Notification summary.
-   * @param body Notification text.
-   * @param iconPath File or theme name, or a null string to use the Qt message icon.
-   * @param icon Qt message icon.
-   * @param msecs Requested display duration in milliseconds.
-   * @param callback Action to run when the message is clicked.
-   */
-  void sendMessage(const QString &title, const QString &body, const QString &iconPath, QSystemTrayIcon::MessageIcon icon, int msecs, std::function<void()> callback);
 #ifdef TRAY_HAS_DBUS
   std::unique_ptr<tray_qt::Notification> notification;
 #endif

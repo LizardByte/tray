@@ -379,25 +379,21 @@ bool QtTrayMenu::supportsMessages() {
   return QSystemTrayIcon::supportsMessages();
 }
 
-void QtTrayMenu::showMessage(const QString &title, const QString &msg, std::function<void()> callback, const QSystemTrayIcon::MessageIcon icon, const int msecs) {
-  sendMessage(title, msg, {}, icon, msecs, std::move(callback));
-}
-
 void QtTrayMenu::showMessage(const QString &title, const QString &msg, const QString &iconPath, std::function<void()> callback, const int msecs) {
-  sendMessage(title, msg, iconPath, QSystemTrayIcon::NoIcon, msecs, std::move(callback));
+  showMessage(title, msg, std::move(callback), QSystemTrayIcon::NoIcon, msecs, iconPath);
 }
 
-void QtTrayMenu::sendMessage(const QString &title, const QString &body, const QString &iconPath, QSystemTrayIcon::MessageIcon icon, int msecs, std::function<void()> callback) {
+void QtTrayMenu::showMessage(const QString &title, const QString &msg, std::function<void()> callback, const QSystemTrayIcon::MessageIcon icon, const int msecs, const QString &iconPath) {
   if (!trayIcon || !QSystemTrayIcon::supportsMessages()) {
     return;
   }
   clearMessageCallback();
   notificationCallback = std::move(callback);
-  auto showQt = [this, title, body, iconPath, icon, msecs]() {
+  auto showQt = [this, title, msg, iconPath, icon, msecs]() {
     if (iconPath.isNull()) {
-      trayIcon->showMessage(title, body, icon, msecs);
+      trayIcon->showMessage(title, msg, icon, msecs);
     } else {
-      trayIcon->showMessage(title, body, lookupIcon(iconPath), msecs);
+      trayIcon->showMessage(title, msg, lookupIcon(iconPath), msecs);
     }
   };
 #ifdef TRAY_HAS_DBUS
@@ -408,7 +404,7 @@ void QtTrayMenu::sendMessage(const QString &title, const QString &body, const QS
       connect(notification.get(), &tray_qt::Notification::activated, this, &QtTrayMenu::onMessageClicked);
       connect(notification.get(), &tray_qt::Notification::dismissed, this, &QtTrayMenu::clearMessageCallback);
     }
-    notification->show(title, body, iconPath, msecs, std::move(showQt));
+    notification->show(title, msg, iconPath, msecs, std::move(showQt));
     return;
   }
 #endif

@@ -23,8 +23,7 @@ namespace {
 
   QVariantMap notificationHints() {
     auto desktop = QGuiApplication::desktopFileName();
-    const auto suffix = QStringLiteral(".desktop");
-    if (desktop.endsWith(suffix)) {
+    if (const auto suffix = QStringLiteral(".desktop"); desktop.endsWith(suffix)) {
       desktop.chop(suffix.size());
     }
     QVariantMap hints;
