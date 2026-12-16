@@ -7,6 +7,7 @@
 
 // standard includes
 #include <array>
+#include <functional>
 #include <memory>
 
 // qt includes
@@ -22,6 +23,10 @@
 
 // local includes
 #include "tray.h"
+
+#ifdef TRAY_HAS_DBUS
+  #include "linux/Notification.h"
+#endif
 
 /**
  * @brief Wrapper class for platfrom-independent Qt-based tray menu.
@@ -182,6 +187,19 @@ private:
   bool blockingEventLoop = false;
   bool useTemplateIcon = false;  ///< Whether the macOS menu bar icon uses template rendering.
   struct tray_menu *getTrayMenuItem(const QAction *action);
+  /**
+   * @brief Associate a callback with the current message and select its delivery backend.
+   * @param title Notification summary.
+   * @param body Notification text.
+   * @param iconPath File or theme name, or a null string to use the Qt message icon.
+   * @param icon Qt message icon.
+   * @param msecs Requested display duration in milliseconds.
+   * @param callback Action to run when the message is clicked.
+   */
+  void sendMessage(const QString &title, const QString &body, const QString &iconPath, QSystemTrayIcon::MessageIcon icon, int msecs, std::function<void()> callback);
+#ifdef TRAY_HAS_DBUS
+  std::unique_ptr<tray_qt::Notification> notification;
+#endif
   mutable std::function<void()> notificationCallback = nullptr;
 #ifdef TRAY_ENABLE_TEST_HOOKS
   QPoint savedMousePosition;

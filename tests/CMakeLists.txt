@@ -55,6 +55,10 @@ target_link_libraries(${PROJECT_NAME}
 )
 target_compile_definitions(${PROJECT_NAME} PRIVATE TRAY_ENABLE_TEST_HOOKS)
 target_compile_definitions(${PROJECT_NAME} PUBLIC ${TEST_DEFINITIONS})
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET Qt${TRAY_QT_VERSION}::DBus)
+    target_link_libraries(${PROJECT_NAME} Qt${TRAY_QT_VERSION}::DBus)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE TRAY_HAS_DBUS)
+endif()
 target_link_options(${PROJECT_NAME} PRIVATE)
 
 tray_copy_default_icons(${PROJECT_NAME})

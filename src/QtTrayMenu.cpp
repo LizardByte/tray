@@ -4,6 +4,7 @@
  */
 // standard includes
 #include <filesystem>
+#include <utility>
 
 // qt includes
 #include <QApplication>
@@ -199,6 +200,7 @@ int QtTrayMenu::loop(int blocking) {
 }
 
 void QtTrayMenu::onExitRequested() {
+  clearMessageCallback();
   // Mark as no longer running
   running = false;
   // Remove tray menu references
@@ -317,6 +319,12 @@ struct tray_menu *QtTrayMenu::getTrayMenuItem(const QAction *action) {
 }
 
 void QtTrayMenu::onMessageClicked() const {
+#ifdef TRAY_HAS_DBUS
+  // A previous Qt message must not consume a pending Plasma callback.
+  if (notification && notification->active()) {
+    return;
+  }
+#endif
   if (notificationCallback == nullptr) {
     return;
   }
@@ -372,23 +380,39 @@ bool QtTrayMenu::supportsMessages() {
 }
 
 void QtTrayMenu::showMessage(const QString &title, const QString &msg, std::function<void()> callback, const QSystemTrayIcon::MessageIcon icon, const int msecs) {
-  if (!trayIcon) {
-    return;
-  }
-  if (QSystemTrayIcon::supportsMessages()) {
-    notificationCallback = std::move(callback);
-    emit trayIcon->showMessage(title, msg, icon, msecs);
-  }
+  sendMessage(title, msg, {}, icon, msecs, std::move(callback));
 }
 
 void QtTrayMenu::showMessage(const QString &title, const QString &msg, const QString &iconPath, std::function<void()> callback, const int msecs) {
-  if (!trayIcon) {
+  sendMessage(title, msg, iconPath, QSystemTrayIcon::NoIcon, msecs, std::move(callback));
+}
+
+void QtTrayMenu::sendMessage(const QString &title, const QString &body, const QString &iconPath, QSystemTrayIcon::MessageIcon icon, int msecs, std::function<void()> callback) {
+  if (!trayIcon || !QSystemTrayIcon::supportsMessages()) {
     return;
   }
-  if (QSystemTrayIcon::supportsMessages()) {
-    notificationCallback = std::move(callback);
-    emit trayIcon->showMessage(title, msg, lookupIcon(iconPath), msecs);
+  clearMessageCallback();
+  notificationCallback = std::move(callback);
+  auto showQt = [this, title, body, iconPath, icon, msecs]() {
+    if (iconPath.isNull()) {
+      trayIcon->showMessage(title, body, icon, msecs);
+    } else {
+      trayIcon->showMessage(title, body, lookupIcon(iconPath), msecs);
+    }
+  };
+#ifdef TRAY_HAS_DBUS
+  // The Plasma tray backend can send an empty action list even for clickable messages.
+  if (notificationCallback && qEnvironmentVariable("XDG_CURRENT_DESKTOP").split(':').contains("KDE", Qt::CaseInsensitive)) {
+    if (!notification) {
+      notification = std::make_unique<tray_qt::Notification>(QDBusConnection::sessionBus());
+      connect(notification.get(), &tray_qt::Notification::activated, this, &QtTrayMenu::onMessageClicked);
+      connect(notification.get(), &tray_qt::Notification::dismissed, this, &QtTrayMenu::clearMessageCallback);
+    }
+    notification->show(title, body, iconPath, msecs, std::move(showQt));
+    return;
   }
+#endif
+  showQt();
 }
 
 void QtTrayMenu::clickMenuItem(int index) const {
@@ -414,10 +438,20 @@ void QtTrayMenu::clickMessage() const {
   if (!trayIcon) {
     return;
   }
+#ifdef TRAY_HAS_DBUS
+  if (notification) {
+    notification->clear();
+  }
+#endif
   emit trayIcon->messageClicked();
 }
 
 void QtTrayMenu::clearMessageCallback() const {
+#ifdef TRAY_HAS_DBUS
+  if (notification) {
+    notification->clear();
+  }
+#endif
   notificationCallback = nullptr;
 }
 

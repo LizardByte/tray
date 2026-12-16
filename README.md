@@ -75,6 +75,7 @@ This fork adds the following features:
 * [Ninja](https://ninja-build.org/), to have the same build commands on all platforms.
 * C++17 compiler
 * Qt5 or Qt6 Widgets and Svg modules
+* Optional Qt DBus module for clickable notifications on KDE Plasma
 
 ### Platform Dependencies
 
@@ -190,6 +191,17 @@ SVG, ICO, PNG, and Qt theme icon names are supported.
 For the most predictable cross-platform behavior, use SVG or PNG files for both tray and notification icons. ICO is
 supported by the Qt-backed paths tested by this project.
 Qt theme icons should be passed as icon name strings, such as `mail-message-new`.
+
+## Notification clicks on KDE Plasma
+
+On Linux, CMake detects the Qt DBus module for the selected Qt version. In a KDE session, tray sends
+notifications with a `notification_cb` through the desktop notification service with a default action.
+Clicking the notification invokes the callback once. Updating the tray with a new notification or
+clearing `notification_text` cancels the previous callback.
+
+Messages without a callback use Qt's regular tray notifications. The same path handles other desktops,
+builds without Qt DBus and notification service errors. Click support on that path depends on the Qt
+platform plugin.
 
 ## 📚 API
 
