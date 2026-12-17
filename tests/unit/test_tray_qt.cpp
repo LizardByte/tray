@@ -387,6 +387,61 @@ TEST_F(TrayQtCoverageTest, ResolveTrayIconFromIconPathArray) {
   PumpEvents();
 }
 
+/** @brief A tray update cannot replace an independent notification or redirect its click. */
+TEST_F(TrayQtCoverageTest, IndependentNotificationsSurviveTrayUpdates) {
+  InitTray();
+  std::vector<tray_notification_id> clicks;
+  tray_notification message {
+    "Pairing",
+    "Open the pairing page",
+    "icon.png",
+    TRAY_NOTIFICATION_PERSISTENT,
+    [](tray_notification_id id, void *context) {
+      static_cast<std::vector<tray_notification_id> *>(context)->push_back(id);
+    },
+    &clicks,
+  };
+  const auto first = tray_notify(&message);
+  ASSERT_NE(first, 0u);
+  message.lifetime = TRAY_NOTIFICATION_DEFAULT;
+  message.text = "Stream started";
+  const auto second = tray_notify(&message);
+  ASSERT_NE(second, 0u);
+  ASSERT_NE(second, first);
+  tray_update(trayData);
+  message.text = "Stream stopped";
+  ASSERT_EQ(tray_notification_update(second, &message), 0);
+  message.text = "";
+  EXPECT_EQ(tray_notification_update(first, &message), -1);
+  EXPECT_EQ(tray_notify(&message), 0u);
+  EXPECT_EQ(tray_notify(nullptr), 0u);
+  EXPECT_EQ(tray_notification_close(0), -1);
+  tray_simulate_notification_click_by_id(first);
+  tray_simulate_notification_click_by_id(first);
+  EXPECT_EQ(tray_notification_close(second), 0);
+  tray_simulate_notification_click_by_id(second);
+  EXPECT_EQ(clicks, std::vector<tray_notification_id> {first});
+  tray_notification_close_all();
+}
+
+/** @brief Outstanding handles are invalidated by shutdown, including after reinitialization. */
+TEST_F(TrayQtCoverageTest, NotificationHandlesDoNotOutliveTheTray) {
+  InitTray();
+  const tray_notification message {nullptr, "Message", nullptr, TRAY_NOTIFICATION_DEFAULT, nullptr, nullptr};
+  const auto id = tray_notify(&message);
+  ASSERT_NE(id, 0u);
+  tray_exit();
+  trayRunning = false;
+  EXPECT_EQ(tray_notify(&message), 0u);
+  EXPECT_EQ(tray_notification_close(id), -1);
+  InitTray();
+  EXPECT_EQ(tray_notification_update(id, &message), -1);
+  const auto next = tray_notify(&message);
+  EXPECT_NE(next, id);
+  tray_notification_close_all();
+  EXPECT_EQ(tray_notification_close(next), -1);
+}
+
 TEST_F(TrayQtCoverageTest, NotificationWithoutCallbackDoesNotInvokeOnSimulation) {
   InitTray();
 

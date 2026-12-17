@@ -5,6 +5,8 @@
 #ifndef TRAY_H
 #define TRAY_H
 
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -83,12 +85,69 @@ extern "C" {
    */
   void tray_update(struct tray *tray);
 
+  /** @brief Handle for an independent notification. Zero is invalid. */
+  typedef uint64_t tray_notification_id;
+
+  /** @brief Requested notification lifetime, subject to desktop policy. */
+  enum tray_notification_lifetime {
+    TRAY_NOTIFICATION_DEFAULT = 0,  ///< Let the desktop choose the banner duration and history policy.
+    TRAY_NOTIFICATION_PERSISTENT = 1,  ///< Request a banner that remains until dismissed or closed.
+  };
+
+  /**
+   * @brief Independent notification. Initialize unused fields to zero.
+   *
+   * Strings are copied during the call. The caller owns context and must keep it
+   * valid until activation, replacement, close or tray shutdown. A callback runs
+   * at most once, on the tray thread, after its handle has been retired.
+   */
+  struct tray_notification {
+    const char *title;  ///< Optional UTF-8 title.
+    const char *text;  ///< Required nonempty UTF-8 body.
+    const char *icon;  ///< Optional image path or theme name.
+    enum tray_notification_lifetime lifetime;  ///< Requested presentation.
+    void (*cb)(tray_notification_id id, void *context);  ///< Optional click callback.
+    void *context;  ///< Opaque argument passed to cb.
+  };
+
+  /**
+   * @brief Post a notification independent of tray_update() and other notifications.
+   * @param notification Message to deliver. Requires a running tray.
+   * @return Nonzero handle on acceptance, zero on invalid input or inactive tray.
+   * Delivery is asynchronous and subject to system notification settings.
+   */
+  tray_notification_id tray_notify(const struct tray_notification *notification);
+
+  /**
+   * @brief Replace one notification, preserving its handle.
+   * @param id Handle returned by tray_notify().
+   * @param notification New message and callback.
+   * @return Zero on acceptance or -1 on invalid input or unknown handle.
+   */
+  int tray_notification_update(tray_notification_id id, const struct tray_notification *notification);
+
+  /**
+   * @brief Invalidate one callback and request removal from the desktop.
+   * @param id Handle returned by tray_notify().
+   * @return Zero on success or -1 on unknown handle.
+   */
+  int tray_notification_close(tray_notification_id id);
+
+  /** @brief Close all independent notifications, leaving the legacy tray_update() message alone. */
+  void tray_notification_close_all(void);
+
   /**
    * @brief Force show the tray menu (for testing purposes).
    */
   void tray_show_menu(void);
 
 #ifdef TRAY_ENABLE_TEST_HOOKS
+  /**
+   * @brief Simulate a specific independent notification click.
+   * @param id Handle returned by tray_notify().
+   */
+  void tray_simulate_notification_click_by_id(tray_notification_id id);
+
   /**
    * @brief Check whether the active tray icon is marked as a template image (for testing purposes).
    * @return 1 for a template icon, 0 for a regular icon, or -1 when no icon is active.

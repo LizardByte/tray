@@ -10,6 +10,7 @@
   // qt includes
   #include <QDBusError>
   #include <QDBusMessage>
+  #include <QDBusPendingCallWatcher>
   #include <QDBusVirtualObject>
   #include <QElapsedTimer>
   #include <QEventLoop>
@@ -41,6 +42,7 @@ namespace {
   public:
     bool reject = false;
     uint id = 0;
+    QList<uint> withdrawn;
     QVariantList arguments;
 
     QString introspect(const QString &) const override {
@@ -48,6 +50,10 @@ namespace {
     }
 
     bool handleMessage(const QDBusMessage &message, const QDBusConnection &connection) override {
+      if (message.member() == "CloseNotification") {
+        withdrawn.append(message.arguments().front().toUInt());
+        return true;
+      }
       if (message.member() != "Notify") {
         return false;
       }
@@ -71,7 +77,7 @@ namespace {
   }
 }  // namespace
 
-TEST(LinuxNotificationTest, RoutesOnlyTheCurrentDefaultActionOnAPrivateBus) {
+TEST(LinuxNotificationTest, RoutesIndependentDefaultActionsOnAPrivateBus) {
   const auto executable = QStandardPaths::findExecutable("dbus-daemon");
   if (executable.isEmpty()) {
     GTEST_SKIP() << "dbus-daemon is required for an isolated notification service";
@@ -97,20 +103,16 @@ TEST(LinuxNotificationTest, RoutesOnlyTheCurrentDefaultActionOnAPrivateBus) {
   ASSERT_TRUE(server.registerService(service));
 
   tray_qt::Notification notification(client);
-  int clicks = 0;
-  int dismissed = 0;
-  int fallbacks = 0;
-  QObject::connect(&notification, &tray_qt::Notification::activated, [&clicks]() {
-    ++clicks;
+  QList<quint64> clicks;
+  QList<quint64> dismissed;
+  QList<quint64> fallbacks;
+  QObject::connect(notification.events.get(), &tray_qt::NotificationEvents::finished, [&](quint64 token, bool clicked) {
+    (clicked ? clicks : dismissed).append(token);
   });
-  QObject::connect(&notification, &tray_qt::Notification::dismissed, [&dismissed]() {
-    ++dismissed;
+  QObject::connect(notification.events.get(), &tray_qt::NotificationEvents::failed, [&](quint64 token) {
+    fallbacks.append(token);
   });
-  const auto send = [&notification, &fallbacks]() {
-    notification.show("Pairing", "One & two", "mail-message-new", 10000, [&fallbacks]() {
-      ++fallbacks;
-    });
-  };
+  tray_qt::Message message {"Pairing", "One & two", "mail-message-new", false, true, true};
   const auto delivered = [&notification]() {
     return notification.findChild<QDBusPendingCallWatcher *>() == nullptr;
   };
@@ -119,7 +121,7 @@ TEST(LinuxNotificationTest, RoutesOnlyTheCurrentDefaultActionOnAPrivateBus) {
     EXPECT_TRUE(server.send(signal << id << key));
   };
 
-  send();
+  ASSERT_TRUE(notification.show(11, message));
   ASSERT_TRUE(waitFor(delivered));
   ASSERT_EQ(handler.id, 1u);
   ASSERT_EQ(handler.arguments.size(), 8);
@@ -131,60 +133,71 @@ TEST(LinuxNotificationTest, RoutesOnlyTheCurrentDefaultActionOnAPrivateBus) {
   EXPECT_EQ(actions.front(), "default");
   EXPECT_EQ(handler.arguments.at(7).toInt(), 10000);
 
-  send();
+  message.legacy = false;
+  message.persistent = true;
+  ASSERT_TRUE(notification.show(12, message));
   ASSERT_TRUE(waitFor(delivered));
   ASSERT_EQ(handler.id, 2u);
-  click(1, "default");
+  EXPECT_EQ(handler.arguments.at(7).toInt(), 0);
+  click(88, "default");
   click(2, "other");
+  click(1, "default");
+  click(1, "default");
+  ASSERT_TRUE(waitFor([&]() {
+    return !clicks.isEmpty();
+  }));
+  EXPECT_EQ(clicks, QList<quint64> {11});
+
   auto close = QDBusMessage::createSignal(path, service, "NotificationClosed");
   ASSERT_TRUE(server.send(close << 2u << 2u));
   click(2, "default");
-  ASSERT_TRUE(waitFor([&dismissed]() {
-    return dismissed == 1;
+  ASSERT_TRUE(waitFor([&]() {
+    return !dismissed.isEmpty();
   }));
-  EXPECT_EQ(clicks, 0);
-  EXPECT_FALSE(notification.active());
+  EXPECT_EQ(dismissed, QList<quint64> {12});
 
-  send();
+  message.clickable = false;
+  message.persistent = false;
+  ASSERT_TRUE(notification.show(13, message));
   ASSERT_TRUE(waitFor(delivered));
+  EXPECT_EQ(handler.arguments.at(7).toInt(), -1);
+  EXPECT_TRUE(handler.arguments.at(5).toStringList().isEmpty());
   click(3, "default");
-  click(3, "default");
-  ASSERT_TRUE(waitFor([&clicks]() {
-    return clicks == 1;
+  ASSERT_TRUE(notification.show(14, message));
+  notification.close(14);
+  ASSERT_TRUE(waitFor([&]() {
+    return handler.withdrawn.contains(4u);
   }));
-  EXPECT_FALSE(notification.active());
-
-  send();
-  notification.clear();
-  ASSERT_TRUE(waitFor(delivered));
-  EXPECT_FALSE(notification.active());
-  EXPECT_EQ(clicks, 1);
-  EXPECT_EQ(fallbacks, 0);
+  EXPECT_EQ(clicks.size(), 1);
+  EXPECT_EQ(handler.withdrawn.size(), 1);
+  notification.close(13);
+  ASSERT_TRUE(waitFor([&]() {
+    return handler.withdrawn.contains(3u);
+  }));
+  EXPECT_TRUE(fallbacks.isEmpty());
 
   handler.reject = true;
-  send();
+  ASSERT_TRUE(notification.show(15, message));
+  ASSERT_TRUE(notification.show(16, message));
+  notification.close(16);
   ASSERT_TRUE(waitFor(delivered));
-  EXPECT_EQ(fallbacks, 1);
-  EXPECT_FALSE(notification.active());
+  EXPECT_EQ(fallbacks, QList<quint64> {15});
 
   handler.reject = false;
-  send();
+  ASSERT_TRUE(notification.show(17, message));
+  ASSERT_TRUE(notification.show(18, message));
   ASSERT_TRUE(waitFor(delivered));
-  EXPECT_TRUE(notification.active());
   ASSERT_TRUE(server.unregisterService(service));
-  ASSERT_TRUE(waitFor([&dismissed]() {
-    return dismissed == 2;
+  ASSERT_TRUE(waitFor([&]() {
+    return dismissed.size() == 3;
   }));
-  EXPECT_FALSE(notification.active());
+  EXPECT_TRUE(dismissed.contains(17));
+  EXPECT_TRUE(dismissed.contains(18));
+  EXPECT_EQ(clicks.size(), 1);
 }
 
 TEST(LinuxNotificationTest, FallsBackImmediatelyWithoutABus) {
   tray_qt::Notification notification(QDBusConnection("tray-test-disconnected"));
-  bool fallback = false;
-  notification.show("Title", "Body", {}, 10000, [&fallback]() {
-    fallback = true;
-  });
-  EXPECT_TRUE(fallback);
-  EXPECT_FALSE(notification.active());
+  EXPECT_FALSE(notification.show(1, {"Title", "Body", {}}));
 }
 #endif

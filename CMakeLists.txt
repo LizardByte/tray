@@ -82,6 +82,7 @@ else()
 endif()
 set(CMAKE_AUTOMOC ON)
 list(APPEND TRAY_SOURCES
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/NotificationCenter.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/tray_qt.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/QtTrayMenu.cpp"
 )
@@ -122,6 +123,18 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 if(WIN32)
     list(APPEND TRAY_EXTERNAL_LIBRARIES advapi32 Wtsapi32)
+    include(CheckIncludeFileCXX)
+    check_include_file_cxx("winrt/Windows.UI.Notifications.h" TRAY_HAS_WINRT)
+    if(TRAY_HAS_WINRT)
+        target_sources(${PROJECT_NAME} PRIVATE src/windows/Notification.cpp)
+        list(APPEND TRAY_COMPILE_DEFINITIONS TRAY_HAS_WINRT)
+        list(APPEND TRAY_EXTERNAL_LIBRARIES windowsapp shell32 ole32)
+    endif()
+elseif(APPLE)
+    target_sources(${PROJECT_NAME} PRIVATE src/macos/Notification.mm)
+    set_property(TARGET ${PROJECT_NAME} PROPERTY OBJCXX_STANDARD 17)
+    set_source_files_properties(src/macos/Notification.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    list(APPEND TRAY_EXTERNAL_LIBRARIES "-framework UserNotifications" "-framework Foundation")
 endif()
 
 if(TRAY_COMPILE_DEFINITIONS)

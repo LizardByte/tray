@@ -7,6 +7,7 @@
 
 // qt includes
 #include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
 #include <QDBusServiceWatcher>
 #include <QFileInfo>
@@ -35,6 +36,10 @@ namespace {
 }  // namespace
 
 namespace tray_qt {
+  std::unique_ptr<NotificationBackend> createNotificationBackend() {
+    return std::make_unique<Notification>(QDBusConnection::sessionBus());
+  }
+
   Notification::Notification(QDBusConnection connection):
       bus(std::move(connection)) {
     listening = bus.connect(service, path, service, QStringLiteral("ActionInvoked"), this, SLOT(onAction(uint, QString))) &&
@@ -42,63 +47,91 @@ namespace tray_qt {
     // IDs are local to one notification daemon and may be reused after a restart.
     auto *watcher = new QDBusServiceWatcher(service, bus, QDBusServiceWatcher::WatchForOwnerChange, this);
     connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged, this, [this](const QString &, const QString &oldOwner, const QString &) {
-      if (!oldOwner.isEmpty() && active()) {
-        clear();
-        emit dismissed();
+      if (!oldOwner.isEmpty()) {
+        ++generation;
+        const auto stale = deliveries.keys();
+        deliveries.clear();
+        for (auto token : stale) {
+          emit events->finished(token, false);
+        }
       }
     });
   }
 
-  void Notification::show(const QString &title, const QString &body, const QString &icon, int timeout, std::function<void()> fallback) {
-    clear();
+  bool Notification::show(quint64 token, const Message &message) {
     if (!listening || !bus.isConnected()) {
-      fallback();
-      return;
+      return false;
     }
 
-    // Plasma needs an explicit default action to make the notification body clickable.
-    const QFileInfo file(icon);
-    const auto appIcon = file.isFile() ? QUrl::fromLocalFile(file.absoluteFilePath()).toString(QUrl::FullyEncoded) : icon;
+    const QFileInfo file(message.icon);
+    const auto icon = file.isFile() ? QUrl::fromLocalFile(file.absoluteFilePath()).toString(QUrl::FullyEncoded) : message.icon;
+    QStringList actions;
+    if (message.clickable) {
+      actions << defaultAction << tr("Open");
+    }
+    // Zero requests no expiration. The desktop chooses the duration for -1.
+    const int timeout = message.legacy ? 10000 : (message.persistent ? 0 : -1);
     auto request = QDBusMessage::createMethodCall(service, path, service, QStringLiteral("Notify"));
-    request << QGuiApplication::applicationDisplayName() << 0u << appIcon << title << body.toHtmlEscaped()
-            << QStringList {defaultAction, tr("Open")} << notificationHints() << timeout;
+    request << QGuiApplication::applicationDisplayName() << 0u << icon << message.title << message.text.toHtmlEscaped()
+            << actions << notificationHints() << timeout;
+    deliveries.insert(token, Delivery {0, message.clickable, {}});
     auto *watcher = new QDBusPendingCallWatcher(bus.asyncCall(request), this);
-    pending = watcher;
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, fallback = std::move(fallback)](QDBusPendingCallWatcher *reply) {
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, token, epoch = generation](QDBusPendingCallWatcher *reply) {
       reply->deleteLater();
-      if (reply != pending) {
+      if (epoch != generation) {
         return;
       }
-      pending = nullptr;
       const QDBusPendingReply<uint> result = *reply;
       if (result.isError() || result.value() == 0) {
-        fallback();
+        if (deliveries.remove(token)) {
+          emit events->failed(token);
+        }
         return;
       }
-      currentId = result.value();
+      const auto owner = result.reply().service();
+      auto it = deliveries.find(token);
+      if (it == deliveries.end()) {
+        // A cancellation raced the reply. Withdraw only from the daemon that issued this ID.
+        withdraw({result.value(), false, owner});
+        return;
+      }
+      it->id = result.value();
+      it->owner = owner;
     });
+    return true;
   }
 
-  void Notification::clear() {
-    pending = nullptr;
-    currentId = 0;
+  void Notification::withdraw(const Delivery &delivery) {
+    if (delivery.id != 0) {
+      auto request = QDBusMessage::createMethodCall(delivery.owner, path, service, QStringLiteral("CloseNotification"));
+      bus.call(request << delivery.id, QDBus::NoBlock);
+    }
   }
 
-  bool Notification::active() const {
-    return pending || currentId != 0;
+  void Notification::close(quint64 token) {
+    if (deliveries.contains(token)) {
+      withdraw(deliveries.take(token));
+    }
+  }
+
+  void Notification::complete(uint id, bool clicked) {
+    for (auto it = deliveries.begin(); it != deliveries.end(); ++it) {
+      if (id != 0 && it->id == id && (!clicked || it->clickable)) {
+        const auto token = it.key();
+        deliveries.erase(it);
+        emit events->finished(token, clicked);
+        return;
+      }
+    }
   }
 
   void Notification::onAction(uint id, const QString &action) {
-    if (action == defaultAction && id != 0 && id == currentId) {
-      clear();
-      emit activated();
+    if (action == defaultAction) {
+      complete(id, true);
     }
   }
 
   void Notification::onClosed(uint id, uint) {
-    if (id != 0 && id == currentId) {
-      clear();
-      emit dismissed();
-    }
+    complete(id, false);
   }
 }  // namespace tray_qt

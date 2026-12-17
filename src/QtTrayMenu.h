@@ -22,11 +22,8 @@
 #endif
 
 // local includes
+#include "NotificationCenter.h"
 #include "tray.h"
-
-#ifdef TRAY_HAS_DBUS
-  #include "linux/Notification.h"
-#endif
 
 /**
  * @brief Wrapper class for platfrom-independent Qt-based tray menu.
@@ -86,41 +83,19 @@ public:
   void configureAppMetadata(const QString &appName, const QString &appDisplayName, const QString &desktopName) const;
 
   /**
-   * @brief Show tray message popup
-   * @param title popup title
-   * @param msg popup message
-   * @param callback tray message callback function
-   * @param icon Qt message icon to use when no file or theme name is supplied
-   * @param msecs popup display duration
-   * @param iconPath Optional icon file or theme name overriding the Qt message icon.
+   * @brief Return the notification center while this tray is running.
+   * @return The active center or nullptr after shutdown.
    */
-  void showMessage(const QString &title, const QString &msg, std::function<void()> callback = nullptr, QSystemTrayIcon::MessageIcon icon = QSystemTrayIcon::Information, int msecs = 10000, const QString &iconPath = {});
+  tray_qt::NotificationCenter *notifications();
 
-  /**
-   * @brief Show tray message popup
-   * @param title popup title
-   * @param msg popup message
-   * @param callback tray message callback function
-   * @param iconPath popup icon file path
-   * @param msecs popup display duration
-   */
-  void showMessage(const QString &title, const QString &msg, const QString &iconPath, std::function<void()> callback = nullptr, int msecs = 10000);
+  /** @brief Deliver or clear the legacy message from the current tray structure. */
+  void createNotification();
 
   /**
    * @brief Simulate click on menu item
    * @param index Menu item index to simulate click on
    */
   void clickMenuItem(int index) const;
-
-  /**
-   * @brief Simulate click on popup message
-   */
-  void clickMessage() const;
-
-  /**
-   * @brief Clear the stored popup message callback
-   */
-  void clearMessageCallback() const;
 
 #ifdef TRAY_ENABLE_TEST_HOOKS
   /**
@@ -168,7 +143,8 @@ signals:
 
 private:
   void createMenu(struct tray_menu *items, QMenu *menu);
-  void createNotification();
+  void refreshNotifications();
+  void showFallback(const tray_qt::Message &message);
   void updateMenu(struct tray_menu *items);
   /**
    * @brief Find artwork for the tray or a notification.
@@ -188,10 +164,9 @@ private:
   bool blockingEventLoop = false;
   bool useTemplateIcon = false;  ///< Whether the macOS menu bar icon uses template rendering.
   struct tray_menu *getTrayMenuItem(const QAction *action);
-#ifdef TRAY_HAS_DBUS
-  std::unique_ptr<tray_qt::Notification> notification;
-#endif
-  mutable std::function<void()> notificationCallback = nullptr;
+  std::unique_ptr<tray_qt::NotificationCenter> center;
+  QMenu *fallbackMenu = nullptr;  ///< Owned by the current tray menu.
+  bool useFallbackMenu = false;  ///< Qt balloon clicks do not identify the clicked message.
 #ifdef TRAY_ENABLE_TEST_HOOKS
   QPoint savedMousePosition;
   bool mousePositionSaved = false;
@@ -199,7 +174,7 @@ private:
 
 private slots:
   void onExitRequested();
-  void onMessageClicked() const;
+  void onMessageClicked();
   void onMenuItemTriggered();
   void onTrayActivated(QSystemTrayIcon::ActivationReason reason);
   void onShowMenu() const;

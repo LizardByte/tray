@@ -43,39 +43,35 @@ namespace tray_qt {
   }
 
   /**
-   * @brief Acknowledge/click current notification.
+   * @brief Run a synchronous C API operation while the caller still owns its input.
+   * @param operation Work to run on the tray thread.
    */
-  void acknowledge_notification() {
-    if (state().trayMenu != nullptr && QtTrayMenu::supportsMessages()) {
-      state().trayMenu->clickMessage();
-    }
-  }
-
-  /**
-   * @brief Clear current notification state without invoking callbacks.
-   */
-  void clear_notification() {
-    if (state().trayMenu != nullptr) {
-      state().trayMenu->clearMessageCallback();
-    }
-  }
-
-  /**
-   * @brief Show tray notification via desktop-independent interface
-   * @param tray Tray structure containing notification information
-   */
-  void notify(struct tray *tray) {
-    if (tray->notification_text == nullptr || tray->notification_text[0] == '\0') {
-      clear_notification();
+  template<typename Operation>
+  void on_tray_thread(Operation operation) {
+    auto *const menu = state().trayMenu.get();
+    if (!menu) {
       return;
     }
-    if (state().trayMenu != nullptr && QtTrayMenu::supportsMessages()) {
-      if (tray->notification_icon != nullptr) {
-        state().trayMenu->showMessage(tray->notification_title, tray->notification_text, tray->notification_icon, tray->notification_cb);
-      } else {
-        state().trayMenu->showMessage(tray->notification_title, tray->notification_text, tray->notification_cb);
+    const auto invoke = [menu, operation]() {
+      if (auto *center = menu->notifications()) {
+        operation(*menu, *center);
       }
+    };
+    if (QThread::currentThread() == menu->thread()) {
+      invoke();
+    } else {
+      (void) QMetaObject::invokeMethod(menu, invoke, Qt::BlockingQueuedConnection);
     }
+  }
+
+  /**
+   * @brief Reject empty bodies and unknown lifetime values before replacing a live message.
+   * @param notification Caller-provided notification or nullptr.
+   * @return True if the request can be submitted.
+   */
+  bool valid(const tray_notification *notification) {
+    return notification && notification->text && notification->text[0] &&
+           (notification->lifetime == TRAY_NOTIFICATION_DEFAULT || notification->lifetime == TRAY_NOTIFICATION_PERSISTENT);
   }
 
   /**
@@ -205,14 +201,14 @@ extern "C" {
     }
     tray_qt::apply_app_info();
 
-    if (!QtTrayMenu::supportsMessages()) {
+    if (!QtTrayMenu::supportsMessages() && !state.trayMenu->notifications()->hasBackend()) {
       // Notification support is unavailable. Clean up and return error.
       tray_exit();
       return -1;
     }
 
     // Fire notification if there is one
-    tray_qt::notify(tray);
+    state.trayMenu->createNotification();
     return 0;
   }
 
@@ -224,23 +220,43 @@ extern "C" {
   }
 
   void tray_update(struct tray *tray) {  // NOSONAR(cpp:S995): C API requires this exact mutable-pointer signature
-    if (tray_qt::state().trayMenu == nullptr) {
-      return;
+    tray_qt::on_tray_thread([tray](QtTrayMenu &menu, auto &) {
+      menu.update(tray);
+    });
+  }
+
+  tray_notification_id tray_notify(const struct tray_notification *notification) {
+    tray_notification_id id = 0;
+    if (tray_qt::valid(notification)) {
+      tray_qt::on_tray_thread([&](auto &, auto &center) {
+        id = center.post(*notification);
+      });
     }
+    return id;
+  }
 
-    auto *const tray_menu = tray_qt::state().trayMenu.get();
-    const auto apply_update = [tray_menu, tray]() {
-      tray_menu->update(tray, false);
-      tray_qt::notify(tray);
-    };
-
-    if (QThread::currentThread() == tray_menu->thread()) {
-      apply_update();
-      return;
+  int tray_notification_update(tray_notification_id id, const struct tray_notification *notification) {
+    bool updated = false;
+    if (id && tray_qt::valid(notification)) {
+      tray_qt::on_tray_thread([&](auto &, auto &center) {
+        updated = center.update(id, *notification);
+      });
     }
+    return updated ? 0 : -1;
+  }
 
-    // Keep the C API synchronous so callers can safely reuse or release tray data after this function returns.
-    (void) QMetaObject::invokeMethod(tray_menu, apply_update, Qt::BlockingQueuedConnection);
+  int tray_notification_close(tray_notification_id id) {
+    bool closed = false;
+    tray_qt::on_tray_thread([&](auto &, auto &center) {
+      closed = center.close(id);
+    });
+    return closed ? 0 : -1;
+  }
+
+  void tray_notification_close_all(void) {
+    tray_qt::on_tray_thread([](auto &, auto &center) {
+      center.closeAll();
+    });
   }
 
   void tray_exit(void) {
@@ -267,6 +283,14 @@ extern "C" {
   }
 
 #ifdef TRAY_ENABLE_TEST_HOOKS
+  void tray_simulate_notification_click_by_id(tray_notification_id id) {
+    if (id) {
+      tray_qt::on_tray_thread([id](auto &, auto &center) {
+        center.activate(id);
+      });
+    }
+  }
+
   int tray_icon_is_template(void) {
     const auto &tray_menu = tray_qt::state().trayMenu;
     return tray_menu != nullptr ? tray_menu->iconIsTemplate() : -1;
@@ -295,7 +319,9 @@ extern "C" {
   }
 
   void tray_simulate_notification_click(void) {
-    tray_qt::acknowledge_notification();
+    tray_qt::on_tray_thread([](auto &, auto &center) {
+      center.activate(0);
+    });
   }
 
 }  // extern "C"
