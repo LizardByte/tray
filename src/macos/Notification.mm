@@ -111,7 +111,11 @@ namespace tray_qt {
         auto entry = active.extract(token);
         if (!entry.empty()) {
           entry.mapped()->store(true);
-          withdraw(UNUserNotificationCenter.currentNotificationCenter, identifierFor(token));
+          UNUserNotificationCenter *center = UNUserNotificationCenter.currentNotificationCenter;
+          withdraw(center, identifierFor(token));
+          if (active.empty() && center.delegate == delegate) {
+            center.delegate = nil;
+          }
         }
       }
 

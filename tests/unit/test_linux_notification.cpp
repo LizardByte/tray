@@ -106,10 +106,10 @@ TEST(LinuxNotificationTest, RoutesIndependentDefaultActionsOnAPrivateBus) {
   QList<quint64> clicks;
   QList<quint64> dismissed;
   QList<quint64> fallbacks;
-  QObject::connect(notification.events.get(), &tray_qt::NotificationEvents::finished, [&](quint64 token, bool clicked) {
+  QObject::connect(notification.events.get(), &tray_qt::NotificationEvents::finished, [&clicks, &dismissed](quint64 token, bool clicked) {
     (clicked ? clicks : dismissed).append(token);
   });
-  QObject::connect(notification.events.get(), &tray_qt::NotificationEvents::failed, [&](quint64 token) {
+  QObject::connect(notification.events.get(), &tray_qt::NotificationEvents::failed, [&fallbacks](quint64 token) {
     fallbacks.append(token);
   });
   tray_qt::Message message {"Pairing", "One & two", "mail-message-new", false, true, true};
@@ -143,7 +143,7 @@ TEST(LinuxNotificationTest, RoutesIndependentDefaultActionsOnAPrivateBus) {
   click(2, "other");
   click(1, "default");
   click(1, "default");
-  ASSERT_TRUE(waitFor([&]() {
+  ASSERT_TRUE(waitFor([&clicks]() {
     return !clicks.isEmpty();
   }));
   EXPECT_EQ(clicks, QList<quint64> {11});
@@ -151,7 +151,7 @@ TEST(LinuxNotificationTest, RoutesIndependentDefaultActionsOnAPrivateBus) {
   auto close = QDBusMessage::createSignal(path, service, "NotificationClosed");
   ASSERT_TRUE(server.send(close << 2u << 2u));
   click(2, "default");
-  ASSERT_TRUE(waitFor([&]() {
+  ASSERT_TRUE(waitFor([&dismissed]() {
     return !dismissed.isEmpty();
   }));
   EXPECT_EQ(dismissed, QList<quint64> {12});
@@ -165,13 +165,15 @@ TEST(LinuxNotificationTest, RoutesIndependentDefaultActionsOnAPrivateBus) {
   click(3, "default");
   ASSERT_TRUE(notification.show(14, message));
   notification.close(14);
-  ASSERT_TRUE(waitFor([&]() {
+  ASSERT_TRUE(waitFor([&handler]() {
     return handler.withdrawn.contains(4u);
   }));
   EXPECT_EQ(clicks.size(), 1);
-  EXPECT_EQ(handler.withdrawn.size(), 1);
+  EXPECT_TRUE(handler.withdrawn.contains(1u));
+  EXPECT_FALSE(handler.withdrawn.contains(2u));
+  EXPECT_EQ(handler.withdrawn.size(), 2);
   notification.close(13);
-  ASSERT_TRUE(waitFor([&]() {
+  ASSERT_TRUE(waitFor([&handler]() {
     return handler.withdrawn.contains(3u);
   }));
   EXPECT_TRUE(fallbacks.isEmpty());
@@ -188,7 +190,7 @@ TEST(LinuxNotificationTest, RoutesIndependentDefaultActionsOnAPrivateBus) {
   ASSERT_TRUE(notification.show(18, message));
   ASSERT_TRUE(waitFor(delivered));
   ASSERT_TRUE(server.unregisterService(service));
-  ASSERT_TRUE(waitFor([&]() {
+  ASSERT_TRUE(waitFor([&dismissed]() {
     return dismissed.size() == 3;
   }));
   EXPECT_TRUE(dismissed.contains(17));

@@ -70,7 +70,8 @@ namespace tray_qt {
       actions << defaultAction << tr("Open");
     }
     // Zero requests no expiration. The desktop chooses the duration for -1.
-    const int timeout = message.legacy ? 10000 : (message.persistent ? 0 : -1);
+    const int requestedTimeout = message.persistent ? 0 : -1;
+    const int timeout = message.legacy ? 10000 : requestedTimeout;
     auto request = QDBusMessage::createMethodCall(service, path, service, QStringLiteral("Notify"));
     request << QGuiApplication::applicationDisplayName() << 0u << icon << message.title << message.text.toHtmlEscaped()
             << actions << notificationHints() << timeout;
@@ -103,7 +104,10 @@ namespace tray_qt {
 
   void Notification::withdraw(const Delivery &delivery) {
     if (delivery.id != 0) {
-      auto request = QDBusMessage::createMethodCall(delivery.owner, path, service, QStringLiteral("CloseNotification"));
+      // Some Qt versions omit the sender for replies dispatched within one process.
+      // Owner changes already invalidate deliveries and pending replies above.
+      const auto &destination = delivery.owner.isEmpty() ? service : delivery.owner;
+      auto request = QDBusMessage::createMethodCall(destination, path, service, QStringLiteral("CloseNotification"));
       bus.call(request << delivery.id, QDBus::NoBlock);
     }
   }
@@ -118,6 +122,11 @@ namespace tray_qt {
     for (auto it = deliveries.begin(); it != deliveries.end(); ++it) {
       if (id != 0 && it->id == id && (!clicked || it->clickable)) {
         const auto token = it.key();
+        // Dunst can leave an activated notification visible. Retire it before
+        // the callback so a second action reaches the next message.
+        if (clicked) {
+          withdraw(it.value());
+        }
         deliveries.erase(it);
         emit events->finished(token, clicked);
         return;

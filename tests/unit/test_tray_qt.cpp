@@ -396,7 +396,7 @@ TEST_F(TrayQtCoverageTest, IndependentNotificationsSurviveTrayUpdates) {
     "Open the pairing page",
     "icon.png",
     TRAY_NOTIFICATION_PERSISTENT,
-    [](tray_notification_id id, void *context) {
+    [](tray_notification_id id, auto *context) {
       static_cast<std::vector<tray_notification_id> *>(context)->push_back(id);
     },
     &clicks,
@@ -434,6 +434,12 @@ TEST_F(TrayQtCoverageTest, NotificationHandlesDoNotOutliveTheTray) {
   trayRunning = false;
   EXPECT_EQ(tray_notify(&message), 0u);
   EXPECT_EQ(tray_notification_close(id), -1);
+  // The previous event loop is no longer being pumped. A worker must be able
+  // to retire its state without waiting for the tray thread to respond.
+  std::thread worker([id]() {
+    EXPECT_EQ(tray_notification_close(id), -1);
+  });
+  worker.join();
   InitTray();
   EXPECT_EQ(tray_notification_update(id, &message), -1);
   const auto next = tray_notify(&message);

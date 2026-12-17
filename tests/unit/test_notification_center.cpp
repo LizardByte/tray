@@ -5,6 +5,7 @@
 #include "src/NotificationCenter.h"
 #include "tests/conftest.cpp"
 
+#include <array>
 #include <QCoreApplication>
 #include <QEvent>
 
@@ -23,9 +24,9 @@ namespace {
     QMap<quint64, tray_qt::Message> deliveries;
   };
 
-  void recordClick(tray_notification_id id, void *context) {
+  constexpr auto recordClick = [](tray_notification_id id, auto *context) {
     static_cast<std::vector<tray_notification_id> *>(context)->push_back(id);
-  }
+  };
 }  // namespace
 
 /** @brief Retire old deliveries before calling user code, including queued duplicate activations. */
@@ -63,11 +64,11 @@ TEST(NotificationCenterTest, UpdatesRejectStaleActivationsAndKeepThePublicHandle
 /** @brief A failed request must not revive an old action or steal a newer callback. */
 TEST(NotificationCenterTest, LateFailuresAndDismissalsAreScopedToOneDelivery) {
   int argc = 1;
-  char name[] = "tray-test";
-  char *argv[] = {name, nullptr};
+  std::string name = "tray-test";
+  std::array<char *, 2> argv {name.data(), nullptr};
   std::unique_ptr<QCoreApplication> app;
   if (!QCoreApplication::instance()) {
-    app = std::make_unique<QCoreApplication>(argc, argv);
+    app = std::make_unique<QCoreApplication>(argc, argv.data());
   }
   auto backend = std::make_unique<TestBackend>();
   auto &native = *backend;
@@ -96,7 +97,7 @@ TEST(NotificationCenterTest, LateFailuresAndDismissalsAreScopedToOneDelivery) {
 TEST(NotificationCenterTest, IndependentCloseAllPreservesLegacyAndAllowsReentry) {
   tray_qt::NotificationCenter center(nullptr);
   int calls = 0;
-  center.legacy({"Legacy", "Message", {}, false, true, true}, [&]() {
+  center.legacy({"Legacy", "Message", {}, false, true, true}, [&calls, &center]() {
     ++calls;
     center.activate(0);
   },

@@ -7,6 +7,7 @@
 
 // standard includes
 #include <array>
+#include <atomic>
 #include <functional>
 #include <memory>
 
@@ -160,7 +161,7 @@ private:
   std::unique_ptr<QSystemTrayIcon> trayIcon;
   std::unique_ptr<QMenu> trayTopMenu;
   struct tray *trayStruct = nullptr;
-  bool running = false;
+  std::atomic_bool running {false};  ///< Also checked by callers before queueing a blocking operation.
   bool blockingEventLoop = false;
   bool useTemplateIcon = false;  ///< Whether the macOS menu bar icon uses template rendering.
   struct tray_menu *getTrayMenuItem(const QAction *action);

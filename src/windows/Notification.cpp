@@ -3,12 +3,12 @@
  * @brief In-process Windows toast delivery for registered desktop applications.
  */
 // Windows headers must precede Qt's signals and slots macros.
-#include <windows.h>
+#include <Windows.h>
 // Windows shell and runtime
-#include <shobjidl.h>
-#include <winrt/Windows.Data.Xml.Dom.h>
-#include <winrt/Windows.Foundation.h>
-#include <winrt/Windows.UI.Notifications.h>
+#include <ShObjIdl.h>
+#include <winrt/windows.data.xml.dom.h>
+#include <winrt/windows.foundation.h>
+#include <winrt/windows.ui.notifications.h>
 
 // standard includes
 #include <map>
@@ -122,7 +122,7 @@ namespace tray_qt {
             }
           });
           notifier.Show(notification);
-          active.emplace(token, Toast {appId, notification, std::move(image)});
+          active.try_emplace(token, Toast {appId, notification, std::move(image)});
           return true;
         } catch (const winrt::hresult_error &error) {
           qWarning() << "Cannot send Windows toast" << error.code().value;

@@ -134,7 +134,6 @@ int QtTrayMenu::init(struct tray *tray, const bool notification, [[maybe_unused]
   }
 
   this->trayStruct = tray;
-  this->running = true;
 
   if (QApplication::applicationName().isEmpty() || QApplication::applicationName() == "TrayMenuApp") {
     QApplication::setApplicationName(tray->tooltip);
@@ -161,6 +160,7 @@ int QtTrayMenu::init(struct tray *tray, const bool notification, [[maybe_unused]
 
   trayIcon->setContextMenu(trayTopMenu.get());
   trayIcon->show();
+  running = true;
 
   if (notification) {
     createNotification();
@@ -428,7 +428,7 @@ void QtTrayMenu::refreshNotifications() {
   fallbackMenu = trayTopMenu->addMenu(tr("Notifications"));
   for (auto it = messages.cbegin(); it != messages.cend(); ++it) {
     auto label = it->title.isEmpty() ? it->text : it->title + QStringLiteral(" — ") + it->text;
-    auto *action = fallbackMenu->addAction(label.replace("&", "&&"));
+    const auto *action = fallbackMenu->addAction(label.replace("&", "&&"));
     connect(action, &QAction::triggered, this, [this, token = it.key()]() {
       center->finish(token, true);
     });

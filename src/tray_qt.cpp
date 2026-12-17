@@ -49,7 +49,8 @@ namespace tray_qt {
   template<typename Operation>
   void on_tray_thread(Operation operation) {
     auto *const menu = state().trayMenu.get();
-    if (!menu) {
+    // A stopped tray thread can no longer service a blocking queued call.
+    if (!menu || !menu->notifications()) {
       return;
     }
     const auto invoke = [menu, operation]() {
@@ -228,7 +229,7 @@ extern "C" {
   tray_notification_id tray_notify(const struct tray_notification *notification) {
     tray_notification_id id = 0;
     if (tray_qt::valid(notification)) {
-      tray_qt::on_tray_thread([&](auto &, auto &center) {
+      tray_qt::on_tray_thread([&id, notification](auto &, auto &center) {
         id = center.post(*notification);
       });
     }
@@ -238,7 +239,7 @@ extern "C" {
   int tray_notification_update(tray_notification_id id, const struct tray_notification *notification) {
     bool updated = false;
     if (id && tray_qt::valid(notification)) {
-      tray_qt::on_tray_thread([&](auto &, auto &center) {
+      tray_qt::on_tray_thread([&updated, id, notification](auto &, auto &center) {
         updated = center.update(id, *notification);
       });
     }
@@ -247,7 +248,7 @@ extern "C" {
 
   int tray_notification_close(tray_notification_id id) {
     bool closed = false;
-    tray_qt::on_tray_thread([&](auto &, auto &center) {
+    tray_qt::on_tray_thread([&closed, id](auto &, auto &center) {
       closed = center.close(id);
     });
     return closed ? 0 : -1;
