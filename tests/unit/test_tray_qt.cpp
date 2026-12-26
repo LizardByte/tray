@@ -13,6 +13,12 @@
 #include <thread>
 #include <vector>
 
+// qt includes
+#include <QAction>
+#include <QApplication>
+#include <QMenu>
+#include <QPointer>
+
 // local includes
 #include "src/tray.h"
 #include "src/tray_qt.h"
@@ -150,6 +156,20 @@ protected:
     const int initResult = options == 0 ? tray_init(trayData) : tray_init_with_options(trayData, options);
     trayRunning = (initResult == 0);
     ASSERT_EQ(initResult, 0);
+  }
+
+  /**
+   * @brief Find this fixture's top-level menu without exposing Qt through the C API.
+   * @return A guarded reference that becomes null if the menu is replaced.
+   */
+  static QPointer<QMenu> FindMenu() {
+    const auto widgets = QApplication::topLevelWidgets();
+    for (auto *widget : widgets) {
+      if (auto *menu = qobject_cast<QMenu *>(widget); menu && !menu->actions().isEmpty() && menu->actions().first()->text() == QStringLiteral("Clickable")) {
+        return menu;
+      }
+    }
+    return {};
   }
 
   void PumpEvents(int iterations = 20) const {
@@ -355,6 +375,113 @@ TEST_F(TrayQtCoverageTest, UpdateMenuStateWithSameLayoutKeepsCallbacksWorking) {
   tray_simulate_menu_item_click(0);
   PumpEvents();
   EXPECT_EQ(menu_callback_count(), 1);
+}
+
+/**
+ * @brief A tray host can retain action IDs across both updates of a pairing notification.
+ */
+TEST_F(TrayQtCoverageTest, StatusUpdatesPreserveMenuAndActionIdentity) {
+  InitTray();
+  const auto menu = FindMenu();
+  ASSERT_TRUE(menu);
+  const auto actions = menu->actions();
+  ASSERT_EQ(actions.size(), 5);
+  const QPointer<QAction> open = actions.first();
+  const QPointer<QMenu> submenu = actions.at(2)->menu();
+  ASSERT_TRUE(submenu);
+  const QPointer<QAction> nested = submenu->actions().first();
+
+  trayData->icon = "icon2.png";
+  tray_update(trayData);
+  trayData->tooltip = "Pairing";
+  trayData->notification_title = "Incoming Pairing Request";
+  trayData->notification_text = "Enter the PIN";
+  tray_update(trayData);
+  PumpEvents();
+
+  ASSERT_TRUE(menu);
+  ASSERT_TRUE(open);
+  ASSERT_TRUE(submenu);
+  ASSERT_TRUE(nested);
+  EXPECT_EQ(menu->actions(), actions);
+  EXPECT_EQ(submenu->actions().first(), nested.data());
+  open->trigger();
+  nested->trigger();
+  EXPECT_EQ(menu_callback_count(), 2);
+}
+
+/**
+ * @brief Reused actions must reflect the latest menu array, including nested items.
+ */
+TEST_F(TrayQtCoverageTest, RefreshesStateAndCallbackTargetsInPlace) {
+  InitTray();
+  const auto menu = FindMenu();
+  ASSERT_TRUE(menu);
+  const QPointer<QAction> first = menu->actions().first();
+  const QPointer<QAction> nested = menu->actions().at(2)->menu()->actions().first();
+  auto replacement = menuItems;
+  replacement[0].text = "Renamed";
+  replacement[0].checkbox = 1;
+  replacement[0].checked = 1;
+  replacement[0].cb = [](struct tray_menu *item) {
+    ++*static_cast<int *>(item->context);
+  };
+  int clicks = 0;
+  replacement[0].context = &clicks;
+  submenuItems[0].disabled = 1;
+  trayData->menu = replacement.data();
+  tray_update(trayData);
+
+  ASSERT_TRUE(first);
+  ASSERT_TRUE(nested);
+  EXPECT_EQ(first->text(), QStringLiteral("Renamed"));
+  EXPECT_TRUE(first->isCheckable());
+  EXPECT_TRUE(first->isChecked());
+  EXPECT_FALSE(nested->isEnabled());
+  first->trigger();
+  EXPECT_EQ(clicks, 1);
+  EXPECT_EQ(menu_callback_count(), 0);
+
+  trayData->menu = menuItems.data();
+  tray_update(trayData);
+  ASSERT_TRUE(first);
+  EXPECT_FALSE(first->isCheckable());
+  first->trigger();
+  EXPECT_EQ(menu_callback_count(), 1);
+}
+
+/**
+ * @brief Structural changes are visible without replacing the exported root menu.
+ */
+TEST_F(TrayQtCoverageTest, HandlesChangedSubmenusSeparatorsAndEmptyMenus) {
+  InitTray();
+  const auto menu = FindMenu();
+  ASSERT_TRUE(menu);
+  const QPointer<QMenu> oldSubmenu = menu->actions().at(2)->menu();
+  ASSERT_TRUE(oldSubmenu);
+  menuItems[2].submenu = nullptr;
+  tray_update(trayData);
+  ASSERT_TRUE(menu);
+  EXPECT_TRUE(oldSubmenu.isNull());
+  EXPECT_EQ(menu->actions().at(2)->menu(), nullptr);
+
+  menuItems[1].text = "New item";
+  menuItems[1].cb = menu_item_cb;
+  tray_update(trayData);
+  ASSERT_TRUE(menu);
+  ASSERT_EQ(menu->actions().size(), 5);
+  EXPECT_FALSE(menu->actions().at(1)->isSeparator());
+  tray_simulate_menu_item_click(1);
+  EXPECT_EQ(menu_callback_count(), 1);
+
+  trayData->menu = nullptr;
+  tray_update(trayData);
+  ASSERT_TRUE(menu);
+  EXPECT_TRUE(menu->actions().isEmpty());
+  trayData->menu = menuItems.data();
+  tray_update(trayData);
+  ASSERT_TRUE(menu);
+  EXPECT_EQ(menu->actions().size(), 5);
 }
 
 TEST_F(TrayQtCoverageTest, ResolveTrayIconFromIconPathArray) {
