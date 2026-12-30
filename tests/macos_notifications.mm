@@ -3,11 +3,13 @@
  * @brief Prepare the test app for quiet delivery to macOS Notification Center.
  */
 #include "notification_utils.h"
+#include "screenshot_utils.h"
 
 #import <AppKit/AppKit.h>
 #import <CoreServices/CoreServices.h>
 #include <gtest/gtest.h>
 #include <QDeadlineTimer>
+#include <QImage>
 #include <QProcess>
 #import <UserNotifications/UserNotifications.h>
 
@@ -50,12 +52,39 @@ void authorizeTestNotifications() {
   }
 }
 
-bool openTestNotificationCenter() {
-  // Open history by clicking the clock on the primary menu bar.
-  const auto x = static_cast<int>(NSWidth(NSScreen.screens.firstObject.frame)) - 24;
-  return QProcess::execute("cliclick", {QStringLiteral("c:%1,12").arg(x)}) == 0;
-}
+bool captureTestNotification(const std::string &name) {
+  // Ignore the clock and tray icon. A successful click alone does not mean the panel opened.
+  const auto file = QString::fromUtf8((screenshot::output_root() / (name + ".png")).u8string().c_str());
+  const auto panel = [&]() {
+    if (!screenshot::capture(name)) {
+      return QImage {};
+    }
+    const QImage frame(file);
+    return frame.copy(frame.width() / 2, frame.height() / 6, frame.width() / 2, frame.height() / 3);
+  };
 
-void closeTestNotificationCenter() {
+  const auto desktop = panel();
+  if (desktop.isNull()) {
+    return false;
+  }
+  // Move over the clock before clicking so the menu bar has time to appear.
+  const auto x = static_cast<int>(NSWidth(NSScreen.screens.firstObject.frame)) - 48;
+  const auto clock = QStringLiteral("%1,14").arg(x);
+  if (QProcess::execute("cliclick", {"m:" + clock, "w:250", "c:" + clock}) != 0) {
+    ADD_FAILURE() << "Unable to click the clock";
+    return false;
+  }
+
+  bool visible = false;
+  for (int attempt = 0; attempt < 3 && !visible; ++attempt) {
+    tray_loop(0);
+    const auto current = panel();
+    visible = !current.isNull() && current != desktop;
+  }
   EXPECT_EQ(QProcess::execute("cliclick", {"kp:esc"}), 0);
+  if (!visible) {
+    ADD_FAILURE() << "Notification Center did not appear after clicking " << clock.toStdString()
+                  << " (screen capture=" << CGPreflightScreenCaptureAccess() << ", post events=" << CGPreflightPostEventAccess() << ")";
+  }
+  return visible;
 }

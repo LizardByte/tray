@@ -330,18 +330,12 @@ protected:
 
 #ifdef TRAY_TEST_NATIVE_NOTIFICATIONS
   /** @brief Capture the platform notification and process any dismissal during the screenshot. */
-  bool captureNativeArtwork(const std::string &name, const char *icon) const {
+  bool captureNativeArtwork(const std::string &name, [[maybe_unused]] const char *icon) const {
     WaitForNotificationReady();
   #ifdef __APPLE__
-    // Provisional notifications appear only in Notification Center on the macOS runner.
-    if (!openTestNotificationCenter()) {
-      ADD_FAILURE() << "Unable to open Notification Center";
-      return false;
-    }
-  #endif
+    const bool captured = captureTestNotification(name);
+  #else
     const bool captured = captureNotification(name, icon);
-  #ifdef __APPLE__
-    closeTestNotificationCenter();
   #endif
     tray_loop(0);
     return captured;
