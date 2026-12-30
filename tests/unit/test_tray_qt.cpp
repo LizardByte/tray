@@ -431,23 +431,26 @@ TEST_F(TrayQtCoverageTest, ShutdownCancelsQueuedPostsBeforeRestart) {
   InitTray();
   std::promise<void> started;
   auto ready = started.get_future();
-  auto worker = std::async(std::launch::async, [&started]() {
+  std::promise<tray_notification_id> result;
+  auto posted = result.get_future();
+  std::thread worker([&started, &result]() {
     const tray_notification message {nullptr, "Old session", nullptr, TRAY_NOTIFICATION_DEFAULT, nullptr, nullptr};
     started.set_value();
-    return tray_notify(&message);
+    result.set_value(tray_notify(&message));
   });
 
   // Hold the tray thread until the worker is waiting for its synchronous call.
   ready.wait();
-  EXPECT_EQ(worker.wait_for(std::chrono::milliseconds(100)), std::future_status::timeout);
+  EXPECT_EQ(posted.wait_for(std::chrono::milliseconds(100)), std::future_status::timeout);
   tray_exit();
   trayRunning = false;
-  EXPECT_EQ(worker.wait_for(std::chrono::seconds(1)), std::future_status::ready);
+  EXPECT_EQ(posted.wait_for(std::chrono::seconds(1)), std::future_status::ready);
 
   // Pump the next session before joining so a stale call fails the test instead of hanging it.
   InitTray();
   PumpEvents();
-  EXPECT_EQ(worker.get(), 0u);
+  worker.join();
+  EXPECT_EQ(posted.get(), 0u);
 }
 
 /** @brief Outstanding handles are invalidated by shutdown, including after reinitialization. */
