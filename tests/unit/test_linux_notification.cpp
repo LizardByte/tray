@@ -4,12 +4,14 @@
 
   // standard includes
   #include <array>
+  #include <utility>
 
   // qt includes
   #include <QCoreApplication>
   #include <QDBusError>
   #include <QDBusMessage>
   #include <QDBusPendingCallWatcher>
+  #include <QDBusReply>
   #include <QDBusVariant>
   #include <QDBusVirtualObject>
   #include <QElapsedTimer>
@@ -87,10 +89,18 @@ namespace {
     bool rejectLegacy = false;
     uint independent = 0;
     QList<uint> pending;
+    QList<QDBusMessage> pendingReplies;
     bool receivedArtwork = false;
     uint id = 0;
     QList<uint> withdrawn;
     QVariantList arguments;
+
+    void releasePending(const QDBusConnection &connection) {
+      for (const auto &reply : std::as_const(pendingReplies)) {
+        EXPECT_TRUE(connection.send(reply));
+      }
+      pendingReplies.clear();
+    }
 
     QString introspect(const QString &) const override {
       return {};
@@ -100,6 +110,15 @@ namespace {
       if (message.member() == "ActivateIndependent") {
         auto signal = QDBusMessage::createSignal(path, service, "ActionInvoked");
         EXPECT_TRUE(connection.send(signal << independent << QStringLiteral("default")));
+        return connection.send(message.createReply());
+      }
+      if (message.member() == "CountPending") {
+        return connection.send(message.createReply(QVariant::fromValue(static_cast<int>(pending.size()))));
+      }
+      if (message.member() == "ReleasePending") {
+        QTimer::singleShot(50, this, [this, connection]() {
+          releasePending(connection);
+        });
         return connection.send(message.createReply());
       }
       if (message.member() == "Sync") {
@@ -123,9 +142,7 @@ namespace {
       if (title == "Pending") {
         message.setDelayedReply(true);
         pending.append(number);
-        QTimer::singleShot(50, this, [connection, reply]() {
-          EXPECT_TRUE(connection.send(reply));
-        });
+        pendingReplies.append(reply);
         return true;
       }
       if (title == "Independent") {
@@ -235,8 +252,14 @@ TEST(LinuxNotificationTest, RoutesIndependentDefaultActionsOnAPrivateBus) {
   EXPECT_TRUE(handler.arguments.at(5).toStringList().isEmpty());
   click(3, "default");
   message.icon = "icon.ico";
+  message.title = "Pending";
   ASSERT_TRUE(notification.show(14, message));
+  ASSERT_TRUE(waitFor([&handler]() {
+    return !handler.pending.isEmpty();
+  }));
   notification.close(14);
+  handler.releasePending(server);
+  message.title = "Pairing";
   ASSERT_TRUE(waitFor([&handler]() {
     return handler.withdrawn.contains(4u);
   }));
@@ -324,8 +347,20 @@ namespace {
     EXPECT_EQ(legacyClicks, 0);
 
     message.title = "Pending";
+    const auto first = tray_notify(&message);
+    const auto second = tray_notify(&message);
+    // Stop after both requests reach the daemon, before it returns their IDs.
+    ASSERT_TRUE(waitFor([]() {
+      const auto call = QDBusMessage::createMethodCall(service, path, service, "CountPending");
+      const QDBusReply<int> count = QDBusConnection::sessionBus().call(call, QDBus::Block, 2000);
+      return count.isValid() && count.value() == 2;
+    }));
+    EXPECT_EQ(tray_notification_native_status(first), 0);
+    EXPECT_EQ(tray_notification_native_status(second), 0);
+    EXPECT_EQ(tray_notification_close(first), 0);
+    // A post cancelled during owner lookup must never reach the daemon.
     EXPECT_EQ(tray_notification_close(tray_notify(&message)), 0);
-    EXPECT_NE(tray_notify(&message), 0u);
+    request("ReleasePending");
     tray_exit();
     EXPECT_EQ(tray_loop(0), -1);
     // A blocking round trip orders the closes before the client exits without pumping Qt.

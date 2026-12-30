@@ -56,8 +56,7 @@ namespace tray_qt {
         return;
       }
       ++generation;
-      // A call posted before this signal was dispatched may already have reached
-      // the replacement daemon. Its reply will identify the actual owner.
+      // An outstanding lookup may already refer to the replacement daemon.
       for (auto it = deliveries.begin(); it != deliveries.end();) {
         if (!it->id || (!it->owner.isEmpty() && it->owner != oldOwner)) {
           ++it;
@@ -93,14 +92,47 @@ namespace tray_qt {
     // Zero requests no expiration. The desktop chooses the duration for -1.
     const int requestedTimeout = message.persistent ? 0 : -1;
     const int timeout = message.legacy ? 10000 : requestedTimeout;
-    auto request = QDBusMessage::createMethodCall(service, path, service, QStringLiteral("Notify"));
-    request << QGuiApplication::applicationDisplayName() << 0u << icon << message.title << message.text.toHtmlEscaped()
-            << actions << notificationHints() << timeout;
-    deliveries.insert(token, Delivery {0, message.clickable, {}, {}});
-    // Keep the image until the daemon replies even if the caller cancels immediately.
-    auto *watcher = new QDBusPendingCallWatcher(bus.asyncCall(request), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, token, epoch = generation, image = std::move(image)](QDBusPendingCallWatcher *reply) {
+    const QVariantList arguments {QGuiApplication::applicationDisplayName(), 0u, icon, message.title, message.text.toHtmlEscaped(), actions, notificationHints(), timeout};
+    deliveries.insert(token, Delivery {0, message.clickable, {}, std::move(image)});
+
+    // Qt can omit the sender on method replies. Resolve the destination before
+    // posting so both Notify and CloseNotification go to the same daemon.
+    auto lookup = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.DBus"), QStringLiteral("/org/freedesktop/DBus"), QStringLiteral("org.freedesktop.DBus"), QStringLiteral("GetNameOwner"));
+    auto *watcher = new QDBusPendingCallWatcher(bus.asyncCall(lookup << service), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, token, arguments, epoch = generation](QDBusPendingCallWatcher *reply) {
       reply->deleteLater();
+      auto it = deliveries.find(token);
+      if (it == deliveries.end()) {
+        return;
+      }
+      // An unowned service can still be activated by calling its well-known name.
+      const QDBusPendingReply<QString> result = *reply;
+      const auto owner = result.isValid() ? result.value() : QString();
+      if (epoch != generation && (owner.isEmpty() || owner != currentOwner)) {
+        deliveries.erase(it);
+        emit events->finished(token, false);
+        return;
+      }
+      it->owner = owner;
+      sendNotification(token, arguments, it.value());
+    });
+    return true;
+  }
+
+  void Notification::sendNotification(quint64 token, const QVariantList &arguments, const Delivery &delivery) {
+    const auto &destination = delivery.owner.isEmpty() ? service : delivery.owner;
+    auto request = QDBusMessage::createMethodCall(destination, path, service, QStringLiteral("Notify"));
+    request.setArguments(arguments);
+    auto *watcher = new QDBusPendingCallWatcher(bus.asyncCall(request), this);
+    // Keep artwork alive even if the caller cancels before the daemon reads it.
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, token, epoch = generation, delivery](QDBusPendingCallWatcher *reply) {
+      reply->deleteLater();
+      if (epoch != generation && (delivery.owner.isEmpty() || delivery.owner != currentOwner)) {
+        if (deliveries.remove(token)) {
+          emit events->finished(token, false);
+        }
+        return;
+      }
       const QDBusPendingReply<uint> result = *reply;
       if (result.isError() || result.value() == 0) {
         if (deliveries.remove(token)) {
@@ -108,30 +140,17 @@ namespace tray_qt {
         }
         return;
       }
-      const auto owner = result.reply().service();
-      if (epoch != generation && (owner.isEmpty() || owner != currentOwner)) {
-        if (deliveries.remove(token)) {
-          emit events->finished(token, false);
-        }
-        return;
-      }
       auto it = deliveries.find(token);
       if (it == deliveries.end()) {
-        // A cancellation raced the reply. Withdraw only from the daemon that issued this ID.
-        withdraw({result.value(), false, owner, {}});
+        withdraw({result.value(), false, delivery.owner, {}});
         return;
       }
       it->id = result.value();
-      it->owner = owner;
-      it->image = image;
     });
-    return true;
   }
 
   void Notification::withdraw(const Delivery &delivery) {
     if (delivery.id != 0) {
-      // Some Qt versions omit the sender for replies dispatched within one process.
-      // Owner changes already invalidate deliveries and pending replies above.
       const auto &destination = delivery.owner.isEmpty() ? service : delivery.owner;
       auto request = QDBusMessage::createMethodCall(destination, path, service, QStringLiteral("CloseNotification"));
       bus.call(request << delivery.id, QDBus::NoBlock);
