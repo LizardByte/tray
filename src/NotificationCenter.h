@@ -53,7 +53,9 @@ namespace tray_qt {
     virtual void close(quint64 token) = 0;
 
     /** @brief Finish pending withdrawals before the tray event loop stops. */
-    virtual void drain() {}
+    virtual void drain() {
+      // Most backends can withdraw immediately without waiting for a notification ID.
+    }
 
 #ifdef TRAY_ENABLE_TEST_HOOKS
     /**

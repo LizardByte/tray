@@ -2,6 +2,9 @@
   // test includes
   #include "tests/conftest.cpp"
 
+  // standard includes
+  #include <array>
+
   // qt includes
   #include <QCoreApplication>
   #include <QDBusError>
@@ -295,15 +298,15 @@ namespace {
     };
     static int legacyClicks = 0;
     int clicks = 0;
-    tray_menu menu[] = {{}};
+    std::array<tray_menu, 1> menu {};
     tray data {"icon.png", "Tray Tests", nullptr, "Legacy", "Legacy", []() {
                  ++legacyClicks;
                },
                nullptr,
-               menu,
+               menu.data(),
                0};
     ASSERT_EQ(tray_init(&data), 0);
-    tray_notification message {"Independent", "Click", nullptr, TRAY_NOTIFICATION_PERSISTENT, [](tray_notification_id, void *context) {
+    tray_notification message {"Independent", "Click", nullptr, TRAY_NOTIFICATION_PERSISTENT, [](tray_notification_id, auto *context) {
                                  ++*static_cast<int *>(context);
                                },
                                &clicks};
