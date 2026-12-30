@@ -7,6 +7,7 @@
   #include <QDBusError>
   #include <QDBusMessage>
   #include <QDBusPendingCallWatcher>
+  #include <QDBusVariant>
   #include <QDBusVirtualObject>
   #include <QElapsedTimer>
   #include <QEventLoop>
@@ -15,6 +16,7 @@
   #include <QPixmap>
   #include <QProcess>
   #include <QStandardPaths>
+  #include <QTimer>
   #include <QUrl>
 
   // local includes
@@ -28,18 +30,60 @@ namespace {
   class PrivateBus {
   public:
     QProcess daemon;
+    QString address;
+
+    bool start() {
+      const auto executable = QStandardPaths::findExecutable("dbus-daemon");
+      if (executable.isEmpty()) {
+        return false;
+      }
+      daemon.start(executable, {"--session", "--nofork", "--print-address=1"});
+      if (daemon.waitForReadyRead(2000)) {
+        address = QString::fromUtf8(daemon.readLine().trimmed());
+      }
+      return true;
+    }
 
     ~PrivateBus() {
       QDBusConnection::disconnectFromBus("tray-test-client");
       QDBusConnection::disconnectFromBus("tray-test-server");
+      QDBusConnection::disconnectFromBus("tray-test-replacement");
       daemon.terminate();
       daemon.waitForFinished(2000);
+    }
+  };
+
+  const auto watcherService = QStringLiteral("org.kde.StatusNotifierWatcher");
+  const auto watcherPath = QStringLiteral("/StatusNotifierWatcher");
+
+  class TrayHost final: public QDBusVirtualObject {
+  public:
+    QString introspect(const QString &) const override {
+      return QStringLiteral(
+        "<interface name=\"org.kde.StatusNotifierWatcher\">"
+        "<property name=\"IsStatusNotifierHostRegistered\" type=\"b\" access=\"read\"/>"
+        "<method name=\"RegisterStatusNotifierItem\"><arg direction=\"in\" type=\"s\"/></method>"
+        "</interface>"
+      );
+    }
+
+    bool handleMessage(const QDBusMessage &message, const QDBusConnection &connection) override {
+      if (message.member() == "Get") {
+        return connection.send(message.createReply(QVariant::fromValue(QDBusVariant(true))));
+      }
+      if (message.member() == "RegisterStatusNotifierItem") {
+        return connection.send(message.createReply());
+      }
+      return false;
     }
   };
 
   class NotificationServer final: public QDBusVirtualObject {
   public:
     bool reject = false;
+    bool rejectLegacy = false;
+    uint independent = 0;
+    QList<uint> pending;
     bool receivedArtwork = false;
     uint id = 0;
     QList<uint> withdrawn;
@@ -50,6 +94,14 @@ namespace {
     }
 
     bool handleMessage(const QDBusMessage &message, const QDBusConnection &connection) override {
+      if (message.member() == "ActivateIndependent") {
+        auto signal = QDBusMessage::createSignal(path, service, "ActionInvoked");
+        EXPECT_TRUE(connection.send(signal << independent << QStringLiteral("default")));
+        return connection.send(message.createReply());
+      }
+      if (message.member() == "Sync") {
+        return connection.send(message.createReply());
+      }
       if (message.member() == "CloseNotification") {
         withdrawn.append(message.arguments().front().toUInt());
         return true;
@@ -57,20 +109,34 @@ namespace {
       if (message.member() != "Notify") {
         return false;
       }
-      if (reject) {
+      const auto title = message.arguments().at(3).toString();
+      if (reject || (rejectLegacy && title == "Legacy" && !message.arguments().at(5).toStringList().isEmpty())) {
         return connection.send(message.createErrorReply(QDBusError::Failed, "Notification rejected"));
       }
       arguments = message.arguments();
       receivedArtwork = QFileInfo::exists(arguments.at(2).toUrl().toLocalFile());
-      return connection.send(message.createReply(QVariant::fromValue(++id)));
+      const auto number = ++id;
+      const auto reply = message.createReply(QVariant::fromValue(number));
+      if (title == "Pending") {
+        message.setDelayedReply(true);
+        pending.append(number);
+        QTimer::singleShot(50, this, [connection, reply]() {
+          EXPECT_TRUE(connection.send(reply));
+        });
+        return true;
+      }
+      if (title == "Independent") {
+        independent = number;
+      }
+      return connection.send(reply);
     }
   };
 
   template<typename Predicate>
-  bool waitFor(Predicate ready) {
+  bool waitFor(Predicate ready, int timeout = 2000) {
     QElapsedTimer elapsed;
     elapsed.start();
-    while (!ready() && elapsed.elapsed() < 2000) {
+    while (!ready() && elapsed.elapsed() < timeout) {
       QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
       QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     }
@@ -79,15 +145,12 @@ namespace {
 }  // namespace
 
 TEST(LinuxNotificationTest, RoutesIndependentDefaultActionsOnAPrivateBus) {
-  const auto executable = QStandardPaths::findExecutable("dbus-daemon");
-  if (executable.isEmpty()) {
+  PrivateBus session;
+  if (!session.start()) {
     GTEST_SKIP() << "dbus-daemon is required for an isolated notification service";
   }
-
-  PrivateBus session;
-  session.daemon.start(executable, {"--session", "--nofork", "--print-address=1"});
-  ASSERT_TRUE(session.daemon.waitForReadyRead(2000));
-  const auto address = QString::fromUtf8(session.daemon.readLine().trimmed());
+  ASSERT_FALSE(session.address.isEmpty());
+  const auto &address = session.address;
   auto server = QDBusConnection::connectToBus(address, "tray-test-server");
   const auto client = QDBusConnection::connectToBus(address, "tray-test-client");
   NotificationServer handler;
@@ -198,13 +261,127 @@ TEST(LinuxNotificationTest, RoutesIndependentDefaultActionsOnAPrivateBus) {
   ASSERT_TRUE(notification.show(18, message));
   ASSERT_TRUE(waitFor(delivered));
   EXPECT_TRUE(handler.arguments.at(2).toString().isEmpty());
+  // The replacement accepts a post before Qt dispatches the old owner's departure.
+  auto replacement = QDBusConnection::connectToBus(address, "tray-test-replacement");
+  NotificationServer next;
+  ASSERT_TRUE(replacement.registerVirtualObject(path, &next));
   ASSERT_TRUE(server.unregisterService(service));
+  ASSERT_TRUE(replacement.registerService(service));
+  message.clickable = true;
+  ASSERT_TRUE(notification.show(19, message));
   ASSERT_TRUE(waitFor([&dismissed]() {
     return dismissed.size() == 3;
   }));
   EXPECT_TRUE(dismissed.contains(17));
   EXPECT_TRUE(dismissed.contains(18));
-  EXPECT_EQ(clicks.size(), 1);
+  ASSERT_TRUE(waitFor(delivered));
+  ASSERT_TRUE(notification.delivered(19));
+  auto action = QDBusMessage::createSignal(path, service, "ActionInvoked");
+  ASSERT_TRUE(replacement.send(action << next.id << QStringLiteral("default")));
+  EXPECT_TRUE(waitFor([&clicks]() {
+    return clicks.contains(19);
+  }));
+  EXPECT_EQ(clicks.size(), 2);
+}
+
+namespace {
+  // Avoid BaseTest here. Its screenshot initialization would clear the parent process's captures.
+  class NotificationDesktopTest: public ::testing::Test {};
+
+  void runTrayClient() {
+    const auto request = [](const QString &method) {
+      const auto call = QDBusMessage::createMethodCall(service, path, service, method);
+      EXPECT_EQ(QDBusConnection::sessionBus().call(call, QDBus::Block, 2000).type(), QDBusMessage::ReplyMessage);
+    };
+    static int legacyClicks = 0;
+    int clicks = 0;
+    tray_menu menu[] = {{}};
+    tray data {"icon.png", "Tray Tests", nullptr, "Legacy", "Legacy", []() {
+                 ++legacyClicks;
+               },
+               nullptr,
+               menu,
+               0};
+    ASSERT_EQ(tray_init(&data), 0);
+    tray_notification message {"Independent", "Click", nullptr, TRAY_NOTIFICATION_PERSISTENT, [](tray_notification_id, void *context) {
+                                 ++*static_cast<int *>(context);
+                               },
+                               &clicks};
+    const auto id = tray_notify(&message);
+    ASSERT_NE(id, 0u);
+    ASSERT_TRUE(waitFor([id]() {
+      return tray_notification_native_status(id) == 1 && tray_notification_native_status(0) != 0;
+    }));
+    EXPECT_EQ(tray_notification_native_status(0), qEnvironmentVariable("XDG_CURRENT_DESKTOP") == "KDE" ? -1 : 1);
+    request("ActivateIndependent");
+    EXPECT_TRUE(waitFor([&clicks]() {
+      return clicks == 1;
+    }));
+    QCoreApplication::processEvents();
+    EXPECT_EQ(legacyClicks, 0);
+
+    message.title = "Pending";
+    EXPECT_EQ(tray_notification_close(tray_notify(&message)), 0);
+    EXPECT_NE(tray_notify(&message), 0u);
+    tray_exit();
+    EXPECT_EQ(tray_loop(0), -1);
+    // A blocking round trip orders the closes before the client exits without pumping Qt.
+    request("Sync");
+    EXPECT_EQ(clicks, 1);
+  }
+}  // namespace
+
+/** @brief Deliver a real desktop action alongside a legacy balloon, then stop with two replies outstanding. */
+TEST_F(NotificationDesktopTest, IsolatesClicksAndWithdrawsPendingMessagesOnExit) {
+  // Qt caches the platform tray when QApplication starts. Give the client its own process and bus.
+  if (qEnvironmentVariableIsSet("TRAY_PRIVATE_TEST_CLIENT")) {
+    runTrayClient();
+    return;
+  }
+
+  PrivateBus session;
+  if (!session.start()) {
+    GTEST_SKIP() << "dbus-daemon is required for an isolated notification service";
+  }
+  ASSERT_FALSE(session.address.isEmpty());
+  auto server = QDBusConnection::connectToBus(session.address, "tray-test-server");
+  TrayHost host;
+  NotificationServer handler;
+  ASSERT_TRUE(server.registerVirtualObject(watcherPath, &host));
+  ASSERT_TRUE(server.registerService(watcherService));
+  ASSERT_TRUE(server.registerVirtualObject(path, &handler));
+  ASSERT_TRUE(server.registerService(service));
+
+  for (const bool rejectLegacy : {false, true}) {
+    handler.rejectLegacy = rejectLegacy;
+    handler.independent = 0;
+    handler.withdrawn.clear();
+    handler.pending.clear();
+    QProcess client;
+    auto env = QProcessEnvironment::systemEnvironment();
+    env.insert("DBUS_SESSION_BUS_ADDRESS", session.address);
+    env.insert("TRAY_PRIVATE_TEST_CLIENT", "1");
+    env.insert("XDG_CURRENT_DESKTOP", rejectLegacy ? "KDE" : "XFCE");
+    env.insert("QT_QPA_PLATFORMTHEME", "generic");
+    env.remove("GTEST_OUTPUT");
+    client.setProcessEnvironment(env);
+    client.setProcessChannelMode(QProcess::MergedChannels);
+    const auto filter = QStringLiteral("--gtest_filter=NotificationDesktopTest.") + ::testing::UnitTest::GetInstance()->current_test_info()->name();
+    client.start(QCoreApplication::applicationFilePath(), {filter});
+    ASSERT_TRUE(client.waitForStarted());
+    ASSERT_TRUE(waitFor([&client]() {
+      return client.state() == QProcess::NotRunning;
+    },
+                        8000));
+    EXPECT_EQ(client.exitStatus(), QProcess::NormalExit);
+    EXPECT_EQ(client.exitCode(), 0) << client.readAll().constData();
+    ASSERT_NE(handler.independent, 0u);
+    EXPECT_EQ(handler.withdrawn.count(handler.independent), 1);
+    ASSERT_EQ(handler.pending.size(), 2);
+    for (auto id : handler.pending) {
+      EXPECT_EQ(handler.withdrawn.count(id), 1);
+    }
+  }
 }
 
 TEST(LinuxNotificationTest, FallsBackImmediatelyWithoutABus) {

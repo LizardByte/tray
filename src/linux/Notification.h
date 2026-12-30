@@ -34,6 +34,8 @@ namespace tray_qt {
      * @param token Delivery to withdraw.
      */
     void close(quint64 token) override;
+    /** @brief Give cancelled requests a bounded opportunity to return their desktop IDs. */
+    void drain() override;
 
 #ifdef TRAY_ENABLE_TEST_HOOKS
     bool delivered(quint64 token) const override {
@@ -58,6 +60,7 @@ namespace tray_qt {
     void complete(uint id, bool clicked);
     QDBusConnection bus;
     bool listening;
+    QString currentOwner;
     quint64 generation = 0;
     QHash<quint64, Delivery> deliveries;
   };

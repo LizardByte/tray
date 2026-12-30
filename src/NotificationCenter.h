@@ -52,6 +52,9 @@ namespace tray_qt {
      */
     virtual void close(quint64 token) = 0;
 
+    /** @brief Finish pending withdrawals before the tray event loop stops. */
+    virtual void drain() {}
+
 #ifdef TRAY_ENABLE_TEST_HOOKS
     /**
      * @brief Check whether the desktop has acknowledged this delivery.
@@ -136,8 +139,10 @@ namespace tray_qt {
     bool close(tray_notification_id id);
     /** @brief Close only independent notifications. */
     void closeAll();
+    /** @brief Retire all messages and finish outstanding withdrawals on tray exit. */
+    void shutdown();
     /**
-     * @brief Replace the legacy message, using native delivery for KDE icons and actions.
+     * @brief Replace the legacy message, using native delivery for Linux actions and KDE icons.
      * @param message Snapshot of the tray fields.
      * @param callback Single-use activation callback.
      * @param native Try the native service before Qt.

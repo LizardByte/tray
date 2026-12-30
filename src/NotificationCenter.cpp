@@ -121,6 +121,14 @@ namespace tray_qt {
     }
   }
 
+  void NotificationCenter::shutdown() {
+    clearLegacy();
+    closeAll();
+    if (backend) {
+      backend->drain();
+    }
+  }
+
   void NotificationCenter::remove(tray_notification_id id, bool clicked) {
     if (!entries.contains(id)) {
       return;

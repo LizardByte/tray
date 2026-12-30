@@ -211,8 +211,7 @@ void QtTrayMenu::onExitRequested() {
   running = false;
   useFallbackMenu = false;
   fallbackMenu = nullptr;
-  center->clearLegacy();
-  center->closeAll();
+  center->shutdown();
   // Remove tray menu references
   if (trayTopMenu) {
     trayTopMenu->hide();
@@ -290,10 +289,11 @@ void QtTrayMenu::createNotification() {
     trayStruct->notification_cb != nullptr,
     true,
   };
-  // On Plasma, QSystemTrayIcon can omit both the custom icon and the default click action.
+  // Qt's D-Bus tray can emit messageClicked for another delivery. Route all
+  // actions by ID. Plasma also needs direct delivery for custom artwork.
   bool native = false;
 #ifdef TRAY_HAS_DBUS
-  native = (message.clickable || !message.icon.isEmpty()) && qEnvironmentVariable("XDG_CURRENT_DESKTOP").split(':').contains("KDE", Qt::CaseInsensitive);
+  native = message.clickable || (!message.icon.isEmpty() && qEnvironmentVariable("XDG_CURRENT_DESKTOP").split(':').contains("KDE", Qt::CaseInsensitive));
 #endif
   center->legacy(message, trayStruct->notification_cb, native);
 }
@@ -403,6 +403,13 @@ void QtTrayMenu::showFallback(const tray_qt::Message &message) {
   if (!message.legacy) {
     useFallbackMenu = true;
   }
+#ifdef TRAY_HAS_DBUS
+  // A rejected legacy action must also be selected explicitly. A subsequent
+  // native notification can trigger the same unscoped Qt signal.
+  if (message.clickable) {
+    useFallbackMenu = true;
+  }
+#endif
   refreshNotifications();
   if (!supportsMessages()) {
     return;

@@ -10,8 +10,11 @@
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
 #include <QDBusServiceWatcher>
+#include <QDeadlineTimer>
+#include <QDebug>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QThread>
 #include <QUrl>
 
 // local includes
@@ -47,14 +50,22 @@ namespace tray_qt {
                 bus.connect(service, path, service, QStringLiteral("NotificationClosed"), this, SLOT(onClosed(uint, uint)));
     // IDs are local to one notification daemon and may be reused after a restart.
     auto *watcher = new QDBusServiceWatcher(service, bus, QDBusServiceWatcher::WatchForOwnerChange, this);
-    connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged, this, [this](const QString &, const QString &oldOwner, const QString &) {
-      if (!oldOwner.isEmpty()) {
-        ++generation;
-        const auto stale = deliveries.keys();
-        deliveries.clear();
-        for (auto token : stale) {
-          emit events->finished(token, false);
+    connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged, this, [this](const QString &, const QString &oldOwner, const QString &newOwner) {
+      currentOwner = newOwner;
+      if (oldOwner.isEmpty()) {
+        return;
+      }
+      ++generation;
+      // A call posted before this signal was dispatched may already have reached
+      // the replacement daemon. Its reply will identify the actual owner.
+      for (auto it = deliveries.begin(); it != deliveries.end();) {
+        if (!it->id || (!it->owner.isEmpty() && it->owner != oldOwner)) {
+          ++it;
+          continue;
         }
+        const auto token = it.key();
+        it = deliveries.erase(it);
+        emit events->finished(token, false);
       }
     });
   }
@@ -90,9 +101,6 @@ namespace tray_qt {
     auto *watcher = new QDBusPendingCallWatcher(bus.asyncCall(request), this);
     connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, token, epoch = generation, image = std::move(image)](QDBusPendingCallWatcher *reply) {
       reply->deleteLater();
-      if (epoch != generation) {
-        return;
-      }
       const QDBusPendingReply<uint> result = *reply;
       if (result.isError() || result.value() == 0) {
         if (deliveries.remove(token)) {
@@ -101,6 +109,12 @@ namespace tray_qt {
         return;
       }
       const auto owner = result.reply().service();
+      if (epoch != generation && (owner.isEmpty() || owner != currentOwner)) {
+        if (deliveries.remove(token)) {
+          emit events->finished(token, false);
+        }
+        return;
+      }
       auto it = deliveries.find(token);
       if (it == deliveries.end()) {
         // A cancellation raced the reply. Withdraw only from the daemon that issued this ID.
@@ -127,6 +141,23 @@ namespace tray_qt {
   void Notification::close(quint64 token) {
     if (deliveries.contains(token)) {
       withdraw(deliveries.take(token));
+    }
+  }
+
+  void Notification::drain() {
+    // Include requests cancelled before shutdown. Use one deadline for all of
+    // them and only dispatch the watchers' completions, never unrelated UI work.
+    QDeadlineTimer deadline(1000);
+    const auto requests = findChildren<QDBusPendingCallWatcher *>();
+    for (auto *request : requests) {
+      while (!request->isFinished() && !deadline.hasExpired()) {
+        QThread::msleep(5);
+      }
+      if (request->isFinished()) {
+        request->waitForFinished();
+      } else {
+        qWarning() << "Timed out waiting for a notification ID during tray shutdown";
+      }
     }
   }
 

@@ -4,7 +4,7 @@
  */
 #pragma once
 
-#include "src/tray.h"
+#include "../src/tray.h"
 
 /**
  * @brief Validate a public handle and, in native test builds, wait for desktop acknowledgement.

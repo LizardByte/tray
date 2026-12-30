@@ -278,8 +278,10 @@ and cannot withdraw individual balloons.
 
 The fields on `struct tray` still describe one message. A new `tray_update()` replaces its callback,
 and clearing `notification_text` cancels it. Neither operation affects independent handles.
-On KDE Plasma, legacy messages with a custom icon or callback use Qt DBus so the desktop receives
-the icon and any default click action. Other legacy messages continue to use Qt's regular tray API.
+On Linux with Qt DBus, legacy messages with a callback use the notification service so clicks can
+be matched to the correct message. KDE Plasma also uses this path for custom icons. If the service
+rejects a clickable message, select it from the **Notifications** submenu. Other legacy messages
+continue to use Qt's regular tray API.
 
 ## 📚 API
 
