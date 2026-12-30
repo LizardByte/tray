@@ -78,7 +78,10 @@ if(TRAY_TEST_NATIVE_NOTIFICATIONS)
                 MACOSX_BUNDLE_BUNDLE_NAME "Tray Tests")
         target_sources(${PROJECT_NAME} PRIVATE macos_notifications.mm)
         set_source_files_properties(macos_notifications.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-        target_link_libraries(${PROJECT_NAME} "-framework CoreGraphics" "-framework CoreServices" "-framework UserNotifications")
+        target_link_libraries(${PROJECT_NAME}
+                "-framework CoreGraphics"
+                "-framework CoreServices"
+                "-framework UserNotifications")
     elseif(NOT (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET Qt${TRAY_QT_VERSION}::DBus))
         message(FATAL_ERROR "Native notification tests require a platform backend (Qt DBus or C++/WinRT)")
     endif()
