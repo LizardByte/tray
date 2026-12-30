@@ -29,11 +29,11 @@
 // lib includes
 #include <lizardbyte/common/env.h>
 
-namespace {
-  bool capture_full_screen() {
-    return lizardbyte::common::is_github_actions() && lizardbyte::common::get_env("RUNNER_DEBUG") == "1";
-  }
+bool screenshot::capture_full_screen() {
+  return lizardbyte::common::is_github_actions() && lizardbyte::common::get_env("RUNNER_DEBUG") == "1";
+}
 
+namespace {
 #if defined(__linux__) || defined(__APPLE__)
   std::string quote_shell_path(const std::filesystem::path &path) {
     const std::string input = path.string();

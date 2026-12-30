@@ -6,11 +6,15 @@
 #include "screenshot_utils.h"
 
 #import <AppKit/AppKit.h>
+#import <Carbon/Carbon.h>
 #import <CoreServices/CoreServices.h>
 #include <gtest/gtest.h>
 #include <QDeadlineTimer>
+#include <QGuiApplication>
 #include <QImage>
-#include <QProcess>
+#include <QPixmap>
+#include <QScreen>
+#include <QThread>
 #import <UserNotifications/UserNotifications.h>
 
 void authorizeTestNotifications() {
@@ -52,39 +56,86 @@ void authorizeTestNotifications() {
   }
 }
 
-bool captureTestNotification(const std::string &name) {
-  // Ignore the clock and tray icon. A successful click alone does not mean the panel opened.
-  const auto file = QString::fromUtf8((screenshot::output_root() / (name + ".png")).u8string().c_str());
-  const auto panel = [&]() {
-    if (!screenshot::capture(name)) {
-      return QImage {};
+namespace {
+  // Send the shortcut from the same process that checks event permissions.
+  bool pressKey(CGKeyCode key, CGEventFlags flags = 0) {
+    for (bool down : {true, false}) {
+      CGEventRef event = CGEventCreateKeyboardEvent(nullptr, key, down);
+      if (!event) {
+        return false;
+      }
+      CGEventSetFlags(event, flags);
+      CGEventPost(kCGHIDEventTap, event);
+      CFRelease(event);
     }
-    const QImage frame(file);
-    return frame.copy(frame.width() / 2, frame.height() / 6, frame.width() / 2, frame.height() / 3);
-  };
-
-  const auto desktop = panel();
-  if (desktop.isNull()) {
-    return false;
-  }
-  // Move over the clock before clicking so the menu bar has time to appear.
-  const auto x = static_cast<int>(NSWidth(NSScreen.screens.firstObject.frame)) - 48;
-  const auto clock = QStringLiteral("%1,14").arg(x);
-  if (QProcess::execute("cliclick", {"m:" + clock, "w:250", "c:" + clock}) != 0) {
-    ADD_FAILURE() << "Unable to click the clock";
-    return false;
+    return true;
   }
 
-  bool visible = false;
-  for (int attempt = 0; attempt < 3 && !visible; ++attempt) {
-    tray_loop(0);
-    const auto current = panel();
-    visible = !current.isNull() && current != desktop;
+  // The user can disable Fn-N. In that case, use the menu bar clock.
+  bool clickClock() {
+    const auto bounds = CGDisplayBounds(CGMainDisplayID());
+    const CGPoint clock = CGPointMake(CGRectGetMaxX(bounds) - 48, 14);
+    for (auto type : {kCGEventMouseMoved, kCGEventLeftMouseDown, kCGEventLeftMouseUp}) {
+      CGEventRef event = CGEventCreateMouseEvent(nullptr, type, clock, kCGMouseButtonLeft);
+      if (!event) {
+        return false;
+      }
+      CGEventPost(kCGHIDEventTap, event);
+      CFRelease(event);
+      QThread::msleep(100);
+    }
+    return true;
   }
-  EXPECT_EQ(QProcess::execute("cliclick", {"kp:esc"}), 0);
+
+  // Check the notification area below the menu bar, excluding the tray and clock.
+  QImage notificationArea(const QImage &frame) {
+    return frame.copy(frame.width() * 3 / 4, frame.height() / 12, frame.width() / 4, frame.height() / 6);
+  }
+
+  bool waitForPanel(QScreen *screen, const QImage &desktop, QImage &frame) {
+    const QDeadlineTimer deadline(5000);
+    do {
+      // Let AppKit process the shortcut and the panel finish sliding into view.
+      for (int i = 0; i < 15; ++i) {
+        tray_loop(0);
+        QThread::msleep(50);
+      }
+      frame = screen->grabWindow(0).toImage();
+      if (!frame.isNull() && notificationArea(frame) != desktop) {
+        return true;
+      }
+    } while (!deadline.hasExpired());
+    return false;
+  }
+}  // namespace
+
+bool captureTestNotification(const std::string &name) {
+  auto *screen = QGuiApplication::primaryScreen();
+  if (!screen || !CGPreflightScreenCaptureAccess() || !CGPreflightPostEventAccess()) {
+    ADD_FAILURE() << "Notification Center needs a desktop, screen recording and event posting permission";
+    return false;
+  }
+
+  QImage frame = screen->grabWindow(0).toImage();
+  if (frame.isNull()) {
+    ADD_FAILURE() << "Unable to capture the desktop before opening Notification Center";
+    return false;
+  }
+  const QImage desktop = notificationArea(frame);
+  bool visible = pressKey(kVK_ANSI_N, kCGEventFlagMaskSecondaryFn) && waitForPanel(screen, desktop, frame);
   if (!visible) {
-    ADD_FAILURE() << "Notification Center did not appear after clicking " << clock.toStdString()
-                  << " (screen capture=" << CGPreflightScreenCaptureAccess() << ", post events=" << CGPreflightPostEventAccess() << ")";
+    visible = clickClock() && waitForPanel(screen, desktop, frame);
   }
-  return visible;
+  EXPECT_TRUE(pressKey(kVK_Escape));
+
+  if (!visible) {
+    const auto processes = [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.notificationcenterui"];
+    ADD_FAILURE() << "Notification Center did not appear after Fn-N and the clock click"
+                  << " (running instances=" << processes.count << ", empty frame=" << frame.isNull() << ")";
+  }
+  if (!screenshot::capture_full_screen()) {
+    frame = frame.copy(frame.width() / 2, 0, frame.width() / 2, frame.height() / 2);
+  }
+  const auto path = screenshot::output_root() / (name + (visible ? ".png" : "_failed.png"));
+  return frame.save(QString::fromUtf8(path.u8string().c_str()), "PNG") && visible;
 }

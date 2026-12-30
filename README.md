@@ -199,11 +199,13 @@ Inspect the themed screenshots visually. Simulated clicks test callback routing 
 
 Use an interactive desktop with a session bus and notification service on Linux. On Windows the
 test process registers a temporary AppUserModelID for the current user and removes it at teardown.
-On macOS, install `cliclick` and run the bundled test from the directory containing the app.
+On macOS, use a desktop session with screen recording and input control permissions.
+Run the bundled test from the directory containing the app.
 This keeps the icon fixtures and test results outside the bundle. CI uses an ad hoc signature
 if the bundle doesn't already verify. No signing certificate is needed. After Qt starts, the
 native delivery tests register the app with Launch Services and request provisional permission.
-The screenshot test opens Notification Center to capture the delivered notifications.
+The screenshot test opens Notification Center with Fn-N or the menu bar clock. It saves
+a diagnostic image with a `_failed.png` suffix if the notification area stays unchanged.
 
 ```bash
 cd build/tests
