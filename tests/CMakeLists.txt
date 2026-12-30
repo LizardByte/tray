@@ -27,9 +27,7 @@ elseif(NOT TARGET lizardbyte::test_support)
 endif()
 # extra libraries for tests
 if (APPLE)
-    set(TEST_LIBS "-framework Cocoa" Qt${TRAY_QT_VERSION}::Gui)
-elseif (UNIX)
-    set(TEST_LIBS Qt${TRAY_QT_VERSION}::Gui)
+    set(TEST_LIBS "-framework Cocoa")
 elseif (WIN32)
     set(TEST_LIBS gdi32 gdiplus)
 endif()
@@ -50,6 +48,7 @@ target_include_directories(${PROJECT_NAME}
         "${CMAKE_CURRENT_SOURCE_DIR}/..")
 target_link_libraries(${PROJECT_NAME}
         Qt${TRAY_QT_VERSION}::Core
+        Qt${TRAY_QT_VERSION}::Gui
         ${TEST_LIBS}
         tray::tray
         lizardbyte::test_support

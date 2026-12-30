@@ -217,8 +217,9 @@ jobs:
           set -e
           ./test_tray --gtest_color=yes --gtest_output=xml:test_results.xml
           # A skipped screenshot fixture must not count as successful native coverage.
-          test -s screenshots/tray_notification_native_default.png
-          test -s screenshots/tray_notification_native_persistent.png
+          for icon in png ico themed svg; do
+            test -s "screenshots/tray_notification_native_${icon}_icon.png"
+          done
 
       - name: Upload screenshots
         if: >-

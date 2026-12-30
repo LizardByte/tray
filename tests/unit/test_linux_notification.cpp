@@ -14,9 +14,12 @@
   #include <QDBusVirtualObject>
   #include <QElapsedTimer>
   #include <QEventLoop>
+  #include <QFileInfo>
   #include <QGuiApplication>
+  #include <QImage>
   #include <QProcess>
   #include <QStandardPaths>
+  #include <QUrl>
 
   // local includes
   #include "src/linux/Notification.h"
@@ -112,7 +115,7 @@ TEST(LinuxNotificationTest, RoutesIndependentDefaultActionsOnAPrivateBus) {
   QObject::connect(notification.events.get(), &tray_qt::NotificationEvents::failed, [&fallbacks](quint64 token) {
     fallbacks.append(token);
   });
-  tray_qt::Message message {"Pairing", "One & two", "mail-message-new", false, true, true};
+  tray_qt::Message message {"Pairing", "One & two", "tray-test-daemon-only", false, true, true};
   const auto delivered = [&notification]() {
     return notification.findChild<QDBusPendingCallWatcher *>() == nullptr;
   };
@@ -127,7 +130,7 @@ TEST(LinuxNotificationTest, RoutesIndependentDefaultActionsOnAPrivateBus) {
   ASSERT_EQ(handler.id, 1u);
   EXPECT_TRUE(notification.delivered(11));
   ASSERT_EQ(handler.arguments.size(), 8);
-  EXPECT_EQ(handler.arguments.at(2).toString(), "mail-message-new");
+  EXPECT_EQ(handler.arguments.at(2).toString(), "tray-test-daemon-only");
   EXPECT_EQ(handler.arguments.at(3).toString(), "Pairing");
   EXPECT_EQ(handler.arguments.at(4).toString(), "One &amp; two");
   const auto actions = handler.arguments.at(5).toStringList();
@@ -137,9 +140,13 @@ TEST(LinuxNotificationTest, RoutesIndependentDefaultActionsOnAPrivateBus) {
 
   message.legacy = false;
   message.persistent = true;
+  message.icon = "icon.ico";
   ASSERT_TRUE(notification.show(12, message));
   ASSERT_TRUE(waitFor(delivered));
   ASSERT_EQ(handler.id, 2u);
+  const auto artwork = handler.arguments.at(2).toUrl().toLocalFile();
+  ASSERT_FALSE(QImage(artwork, "PNG").isNull());
+  message.icon.clear();
   EXPECT_EQ(handler.arguments.at(7).toInt(), 0);
   click(88, "default");
   click(2, "other");
@@ -158,6 +165,7 @@ TEST(LinuxNotificationTest, RoutesIndependentDefaultActionsOnAPrivateBus) {
     return !dismissed.isEmpty();
   }));
   EXPECT_EQ(dismissed, QList<quint64> {12});
+  EXPECT_FALSE(QFileInfo::exists(artwork));
 
   message.clickable = false;
   message.persistent = false;

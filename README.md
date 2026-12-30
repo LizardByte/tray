@@ -186,8 +186,10 @@ Execute the `tests` application:
 
 CI configures CMake with `-DTRAY_TEST_NATIVE_NOTIFICATIONS=ON`. These desktop tests require
 delivery through the platform service. A missing backend, Qt fallback or timeout fails the run.
-The screenshot suite captures both a default notification and its persistent replacement, alongside
-the original Qt screenshots. Simulated clicks test callback routing separately.
+Alongside the original Qt screenshots, CI captures a native notification with PNG, ICO and
+Qt theme icons, then updates it to a persistent notification with an SVG icon. The theme test uses
+a badged icon installed only in the test's Qt search path. Inspect the screenshots to verify how
+the desktop displayed each icon. Simulated clicks test callback routing separately.
 
 Use an interactive desktop with a session bus and notification service on Linux. On Windows the
 test process registers a temporary AppUserModelID for the current user and removes it at teardown.
@@ -197,15 +199,15 @@ Notification Center to capture the delivered notifications.
 
 ## 📘 Icon formats
 
-The `icon` and `notification_icon` fields can be a path to an image file or an icon theme name. Relative file paths
-are resolved from the process working directory, so applications should copy or install icon files where the running
-process can find them.
+The `tray.icon`, `tray.notification_icon` and `tray_notification.icon` fields accept a path to an image file
+or an icon theme name. Relative file paths are resolved from the process working directory, so applications
+should copy or install icon files where the running process can find them.
 
 SVG, ICO, PNG, and Qt theme icon names are supported.
 
-For the most predictable cross-platform behavior, use SVG or PNG files for both tray and notification icons. ICO is
-supported by the Qt-backed paths tested by this project.
-Qt theme icons should be passed as icon name strings, such as `mail-message-new`.
+For the most predictable cross-platform behavior, use SVG or PNG files. Pass Qt theme icons by name,
+such as `mail-message-new`. The name must resolve to an installed icon. For native notifications on Linux,
+tray converts ICO files and icons found by Qt to PNG and passes unresolved names to the desktop for lookup.
 
 ## Notifications
 

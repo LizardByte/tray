@@ -18,6 +18,14 @@
   #include <Windows.h>
 #endif
 
+#ifdef TRAY_TEST_NATIVE_NOTIFICATIONS
+  // qt includes
+  #include <QFile>
+  #include <QIcon>
+  #include <QScopeGuard>
+  #include <QTemporaryDir>
+#endif
+
 // local includes
 #include "src/tray.h"
 
@@ -448,22 +456,45 @@ TEST_F(TrayTest, NativeNotificationScreenshots) {
     EXPECT_EQ(tray_notification_native_status(id), 1);
   };
 
-  tray_notification message {"Stream started", "Connected to the desktop", TRAY_ICON_PNG, TRAY_NOTIFICATION_DEFAULT, nullptr, nullptr};
+  // This name is available only through Qt, independent of the runner's installed themes.
+  QTemporaryDir theme;
+  ASSERT_TRUE(theme.isValid());
+  ASSERT_TRUE(QFile::copy(TRAY_ICON2_PNG, theme.filePath("tray-test-message.png")));
+  const auto restoreTheme = qScopeGuard([paths = QIcon::fallbackSearchPaths(), name = QIcon::themeName()]() {
+    QIcon::setFallbackSearchPaths(paths);
+    QIcon::setThemeName(name);
+  });
+  QIcon::setThemeName("hicolor");
+  QIcon::setFallbackSearchPaths({theme.path()});
+  constexpr auto themeIcon = "tray-test-message";
+  ASSERT_FALSE(QIcon::fromTheme(themeIcon).pixmap(64, 64).isNull());
+
+  tray_notification message {"Stream started", "PNG file", TRAY_ICON_PNG, TRAY_NOTIFICATION_DEFAULT, nullptr, nullptr};
   const auto id = tray_notify(&message);
-  ASSERT_NO_FATAL_FAILURE(captureNative(id, "tray_notification_native_default"));
+  ASSERT_NO_FATAL_FAILURE(captureNative(id, "tray_notification_native_png_icon"));
+
+  message.text = "ICO file";
+  message.icon = TRAY_ICON_ICO;
+  ASSERT_EQ(tray_notification_update(id, &message), 0);
+  ASSERT_NO_FATAL_FAILURE(captureNative(id, "tray_notification_native_ico_icon"));
+
+  message.text = "Qt theme icon";
+  message.icon = themeIcon;
+  ASSERT_EQ(tray_notification_update(id, &message), 0);
+  ASSERT_NO_FATAL_FAILURE(captureNative(id, "tray_notification_native_themed_icon"));
 
   message = {
     "Pairing request",
-    "Click to enter a PIN",
+    "SVG file - click to enter a PIN",
     TRAY_ICON_SVG,
     TRAY_NOTIFICATION_PERSISTENT,
-    [](tray_notification_id, void *) {
-      ADD_FAILURE() << "The screenshot test did not activate the pairing request";
+    [](tray_notification_id, auto *) {
+      ADD_FAILURE() << "Unexpected activation of the pairing request during screenshot capture";
     },
     nullptr,
   };
   ASSERT_EQ(tray_notification_update(id, &message), 0);
-  ASSERT_NO_FATAL_FAILURE(captureNative(id, "tray_notification_native_persistent"));
+  ASSERT_NO_FATAL_FAILURE(captureNative(id, "tray_notification_native_svg_icon"));
   EXPECT_EQ(tray_notification_close(id), 0);
   EXPECT_EQ(tray_notification_native_status(id), -1);
 }

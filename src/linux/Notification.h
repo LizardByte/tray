@@ -8,6 +8,7 @@
 
 #include <QDBusConnection>
 #include <QHash>
+#include <QTemporaryFile>
 
 namespace tray_qt {
   /** @brief Match notifications to their service owner and desktop ID. */
@@ -50,6 +51,7 @@ namespace tray_qt {
       uint id;
       bool clickable;
       QString owner;
+      std::shared_ptr<QTemporaryFile> image;
     };
 
     void withdraw(const Delivery &delivery);

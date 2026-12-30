@@ -16,6 +16,7 @@
 
 // local includes
 #include "Notification.h"
+#include "NotificationImage.h"
 
 namespace {
   const auto service = QStringLiteral("org.freedesktop.Notifications");
@@ -63,7 +64,16 @@ namespace tray_qt {
       return false;
     }
 
-    const QFileInfo file(message.icon);
+    // The daemon cannot see application-specific Qt themes and may lack an ICO decoder.
+    // Keep the PNG alive until withdrawal and let the daemon resolve names unknown to Qt.
+    QFileInfo file(message.icon);
+    std::shared_ptr<QTemporaryFile> image;
+    if (!file.isFile() || file.suffix().compare(QStringLiteral("ico"), Qt::CaseInsensitive) == 0) {
+      image = notificationImage(message.icon);
+      if (image) {
+        file.setFile(image->fileName());
+      }
+    }
     const auto icon = file.isFile() ? QUrl::fromLocalFile(file.absoluteFilePath()).toString(QUrl::FullyEncoded) : message.icon;
     QStringList actions;
     if (message.clickable) {
@@ -75,7 +85,7 @@ namespace tray_qt {
     auto request = QDBusMessage::createMethodCall(service, path, service, QStringLiteral("Notify"));
     request << QGuiApplication::applicationDisplayName() << 0u << icon << message.title << message.text.toHtmlEscaped()
             << actions << notificationHints() << timeout;
-    deliveries.insert(token, Delivery {0, message.clickable, {}});
+    deliveries.insert(token, Delivery {0, message.clickable, {}, std::move(image)});
     auto *watcher = new QDBusPendingCallWatcher(bus.asyncCall(request), this);
     connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, token, epoch = generation](QDBusPendingCallWatcher *reply) {
       reply->deleteLater();
@@ -93,7 +103,7 @@ namespace tray_qt {
       auto it = deliveries.find(token);
       if (it == deliveries.end()) {
         // A cancellation raced the reply. Withdraw only from the daemon that issued this ID.
-        withdraw({result.value(), false, owner});
+        withdraw({result.value(), false, owner, {}});
         return;
       }
       it->id = result.value();

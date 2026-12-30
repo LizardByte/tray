@@ -428,7 +428,7 @@ TEST_F(TrayQtCoverageTest, IndependentNotificationsSurviveTrayUpdates) {
 /** @brief Outstanding handles are invalidated by shutdown, including after reinitialization. */
 TEST_F(TrayQtCoverageTest, NotificationHandlesDoNotOutliveTheTray) {
   InitTray();
-  const tray_notification message {nullptr, "Message", nullptr, TRAY_NOTIFICATION_DEFAULT, nullptr, nullptr};
+  tray_notification message {nullptr, "Before restart", nullptr, TRAY_NOTIFICATION_DEFAULT, nullptr, nullptr};
   const auto id = tray_notify(&message);
   ASSERT_TRUE(verifyNotificationDelivery(id));
   tray_exit();
@@ -443,6 +443,8 @@ TEST_F(TrayQtCoverageTest, NotificationHandlesDoNotOutliveTheTray) {
   worker.join();
   InitTray();
   EXPECT_EQ(tray_notification_update(id, &message), -1);
+  // Plasma can reject identical notifications sent less than a second apart.
+  message.text = "After restart";
   const auto next = tray_notify(&message);
   ASSERT_TRUE(verifyNotificationDelivery(next));
   EXPECT_NE(next, id);
