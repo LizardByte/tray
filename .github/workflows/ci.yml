@@ -46,14 +46,12 @@ jobs:
     permissions:
       contents: read
     runs-on: ${{ matrix.os }}
-    env:
-      TEST_DIR: ${{ matrix.test_dir || 'build/tests' }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: macos-latest
-            test_dir: build/tests/test_tray.app/Contents/MacOS
+            test_executable: ./test_tray.app/Contents/MacOS/test_tray
             shell: "bash"
             qt_version: '6'
           - os: ubuntu-latest
@@ -207,19 +205,24 @@ jobs:
       - name: Run tests
         id: test
         timeout-minutes: 5
-        working-directory: ${{ env.TEST_DIR }}
+        working-directory: build/tests
         env:
+          TEST_EXECUTABLE: ${{ matrix.test_executable || './test_tray' }}
           QT_FORCE_STDERR_LOGGING: '1'
           # The virtual desktop starts Plasma in another process.
           XDG_CURRENT_DESKTOP: ${{ runner.os == 'Linux' && 'KDE' || '' }}
           QT_QPA_PLATFORMTHEME: ${{ runner.os == 'Linux' && matrix.qt_version == '5' && 'gtk3' || '' }}
         run: |
           set -e
-          ./test_tray --gtest_color=yes --gtest_output=xml:test_results.xml
+          "${TEST_EXECUTABLE}" --gtest_color=yes --gtest_output=xml:test_results.xml
           # A skipped screenshot fixture must not count as successful native coverage.
           for icon in png ico themed svg; do
             test -s "screenshots/tray_notification_native_${icon}_icon.png"
           done
+
+      - name: Verify test app signature after capture
+        if: runner.os == 'macOS'
+        run: codesign --verify --strict --verbose=2 build/tests/test_tray.app
 
       - name: Upload screenshots
         if: >-
@@ -228,7 +231,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: tray-screenshots-${{ runner.os }}${{ matrix.qt_version && format('-qt{0}', matrix.qt_version) || '' }}
-          path: ${{ env.TEST_DIR }}/screenshots
+          path: build/tests/screenshots
           if-no-files-found: error
 
       - name: Generate gcov report
@@ -284,7 +287,7 @@ jobs:
         with:
           disable_search: true
           fail_ci_if_error: true
-          files: ${{ env.TEST_DIR }}/test_results.xml
+          files: ./build/tests/test_results.xml
           flags: "${{ steps.codecov_flags.outputs.flags }}"
           report_type: test_results
           token: ${{ secrets.CODECOV_TOKEN }}

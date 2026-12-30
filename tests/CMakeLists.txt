@@ -85,6 +85,14 @@ if(TRAY_TEST_NATIVE_NOTIFICATIONS)
 endif()
 target_link_options(${PROJECT_NAME} PRIVATE)
 
-tray_copy_default_icons(${PROJECT_NAME})
+if(APPLE AND TRAY_TEST_NATIVE_NOTIFICATIONS)
+    # Keep the fixtures and generated screenshots beside the signed app.
+    target_compile_definitions(${PROJECT_NAME} PRIVATE TRAY_TEST_WORK_DIR="${CMAKE_CURRENT_BINARY_DIR}")
+    foreach(icon_file IN LISTS TRAY_ICON_FILES)
+        configure_file("${icon_file}" "${CMAKE_CURRENT_BINARY_DIR}" COPYONLY)
+    endforeach()
+else()
+    tray_copy_default_icons(${PROJECT_NAME})
+endif()
 
 add_test(NAME ${PROJECT_NAME} COMMAND ${PROJECT_NAME})

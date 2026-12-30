@@ -199,9 +199,16 @@ Inspect the themed screenshots visually. Simulated clicks test callback routing 
 
 Use an interactive desktop with a session bus and notification service on Linux. On Windows the
 test process registers a temporary AppUserModelID for the current user and removes it at teardown.
-On macOS the option builds `tests/test_tray.app`. Sign the bundle, install `cliclick` and run
-`test_tray` from `Contents/MacOS`. The test app requests provisional permission and opens
-Notification Center to capture the delivered notifications.
+On macOS, install `cliclick` and run the bundled test from the directory containing the app.
+This keeps the icon fixtures and test results outside the signed bundle. The test app requests
+provisional permission and opens Notification Center to capture the delivered notifications.
+
+```bash
+cd build/tests
+codesign --force --sign - test_tray.app
+./test_tray.app/Contents/MacOS/test_tray
+codesign --verify --strict test_tray.app
+```
 
 ## 📘 Icon formats
 

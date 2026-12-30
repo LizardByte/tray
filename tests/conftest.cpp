@@ -31,22 +31,15 @@ protected:
   void SetUp() override {
     ::lizardbyte::common::testing::BaseTest::SetUp();
 
-    // The shared test fixture caches the command-line arguments.
-    // get command line args from the test executable
-    testArgs_ = getArgs();
-
-    // then get the directory of the test executable
-    // std::string path = ::testing::internal::GetArgvs()[0];
-    testBinary_ = testArgs_[0];
-
-    // get the directory of the test executable
-    testBinaryDir_ = std::filesystem::path(testBinary_).parent_path();
-
-    // If testBinaryDir is empty or `.` then set it to the current directory
-    // maybe some better options here: https://stackoverflow.com/questions/875249/how-to-get-current-directory
-    if (testBinaryDir_.empty() || testBinaryDir_.string() == ".") {
+#ifdef TRAY_TEST_WORK_DIR
+    // The macOS test executable lives inside a signed bundle.
+    testBinaryDir_ = TRAY_TEST_WORK_DIR;
+#else
+    testBinaryDir_ = std::filesystem::path(getArgs().front()).parent_path();
+    if (testBinaryDir_.empty() || testBinaryDir_ == ".") {
       testBinaryDir_ = std::filesystem::current_path();
     }
+#endif
 
     initializeScreenshotsOnce();
   }
@@ -103,9 +96,7 @@ private:
     });
   }
 
-  std::vector<std::string> testArgs_;  // CLI arguments used
-  std::filesystem::path testBinary_;  // full path of this binary
-  std::filesystem::path testBinaryDir_;  // full directory of this binary
+  std::filesystem::path testBinaryDir_;  // Directory for test fixtures and screenshots.
   bool screenshotsReady_ {false};
   std::string screenshotUnavailableReason_;
 };
