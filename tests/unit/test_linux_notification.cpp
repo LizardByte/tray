@@ -209,7 +209,7 @@ TEST(LinuxNotificationTest, RespectsServiceCapabilities) {
   EXPECT_EQ(handler.arguments.at(4).toString(), "Rock & Roll <demo>");
 
   tray_notification_id activated = 0;
-  message.cb = [](tray_notification_id id, void *context) {
+  message.cb = [](tray_notification_id id, auto *context) {
     *static_cast<tray_notification_id *>(context) = id;
   };
   message.context = &activated;
