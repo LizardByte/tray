@@ -481,7 +481,7 @@ TEST_P(TrayNotificationIconTest, TestNotificationDisplay) {
 }
 
 #ifdef TRAY_TEST_NATIVE_NOTIFICATIONS
-/** @brief Capture native default and persistent notifications without accepting a Qt balloon. */
+/** @brief Capture native notification artwork and handle updates without accepting a Qt balloon. */
 TEST_F(TrayTest, NativeNotificationScreenshots) {
   const auto reason = nativeNotificationSkipReason();
   ASSERT_TRUE(reason.empty()) << reason;
@@ -490,6 +490,11 @@ TEST_F(TrayTest, NativeNotificationScreenshots) {
   WaitForTrayReady();
 
   tray_notification message {"Stream started", "PNG file", TRAY_ICON_PNG, TRAY_NOTIFICATION_DEFAULT, nullptr, nullptr};
+  #ifdef TRAY_HAS_DBUS
+  // A desktop's default timeout can expire during screenshot capture. The
+  // independent notification test checks default delivery without that delay.
+  message.lifetime = TRAY_NOTIFICATION_PERSISTENT;
+  #endif
   const auto captureNative = [this, &message](tray_notification_id id, const std::string &name) {
     ASSERT_TRUE(verifyNotificationDelivery(id));
     WaitForNotificationReady();

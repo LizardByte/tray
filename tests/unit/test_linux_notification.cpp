@@ -172,8 +172,7 @@ namespace {
   };
 
   /** @brief Two daemons sharing a private bus, with no initial owner of the notification service. */
-  class NotificationHandoverTest: public ::testing::Test {
-  protected:
+  struct NotificationHandoverTest: ::testing::Test {
     void SetUp() override {
       if (!session.start()) {
         GTEST_SKIP() << "dbus-daemon is required for an isolated notification service";

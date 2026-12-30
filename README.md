@@ -186,8 +186,9 @@ Execute the `tests` application:
 
 CI configures CMake with `-DTRAY_TEST_NATIVE_NOTIFICATIONS=ON`. These desktop tests require
 delivery through the platform service. A missing backend, Qt fallback or timeout fails the run.
-Alongside the `tray_update()` screenshots, CI captures a native notification with PNG, ICO and
-Qt theme icons, then updates it to a persistent notification with an SVG icon. Both suites use the
+Alongside the `tray_update()` screenshots, CI captures PNG, ICO, Qt theme and SVG icons by
+updating one native notification. On Linux, the test requests persistence to keep the banner
+visible throughout capture. Separate tests verify default delivery. Both suites use the
 installed `mail-message-new` icon, so the artwork varies by platform and theme. On Linux and Windows,
 CI checks that each file icon's background color appears in the screenshot at notification size.
 Inspect the themed screenshots visually. Simulated clicks test callback routing separately.
