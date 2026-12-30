@@ -103,7 +103,7 @@ namespace tray_qt {
       // An unowned service can still be activated by calling its well-known name.
       const QDBusPendingReply<QString> result = *reply;
       const auto owner = result.isValid() ? result.value() : QString();
-      if (discardIfStale(token, epoch, owner)) {
+      if (discardIfStale(token, epoch, owner, Stage::Preparing)) {
         return;
       }
       it->owner = owner;
@@ -112,12 +112,17 @@ namespace tray_qt {
     return true;
   }
 
-  bool Notification::discardIfStale(quint64 token, quint64 epoch, const QString &owner) {
+  bool Notification::discardIfStale(quint64 token, quint64 epoch, const QString &owner, Stage stage) {
     if (epoch == generation || (!owner.isEmpty() && owner == currentOwner)) {
       return false;
     }
+    // Only unsent messages need a fallback. The old daemon may already have shown a submitted one.
     if (deliveries.remove(token)) {
-      emit events->finished(token, false);
+      if (stage == Stage::Preparing) {
+        emit events->failed(token);
+      } else {
+        emit events->finished(token, false);
+      }
     }
     return true;
   }
@@ -128,7 +133,7 @@ namespace tray_qt {
     connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, token, message, epoch = generation](QDBusPendingCallWatcher *reply) {
       reply->deleteLater();
       auto it = deliveries.find(token);
-      if (it == deliveries.end() || discardIfStale(token, epoch, it->owner)) {
+      if (it == deliveries.end() || discardIfStale(token, epoch, it->owner, Stage::Preparing)) {
         return;
       }
       // Some servers accept Notify but silently ignore actions. Keep those callbacks in the tray menu.
@@ -160,7 +165,7 @@ namespace tray_qt {
     // Keep artwork alive even if the caller cancels before the daemon reads it.
     connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, token, epoch = generation, delivery](QDBusPendingCallWatcher *reply) {
       reply->deleteLater();
-      if (discardIfStale(token, epoch, delivery.owner)) {
+      if (discardIfStale(token, epoch, delivery.owner, Stage::Submitted)) {
         return;
       }
       const QDBusPendingReply<uint> result = *reply;

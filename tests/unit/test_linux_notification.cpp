@@ -246,6 +246,66 @@ TEST(LinuxNotificationTest, RespectsServiceCapabilities) {
   center.shutdown();
 }
 
+/** @brief Keep unsent actions available without replaying submitted or cancelled messages. */
+TEST(LinuxNotificationTest, FallsBackOnlyForUnsentMessagesOnServiceRestart) {
+  PrivateBus session;
+  if (!session.start()) {
+    GTEST_SKIP() << "dbus-daemon is required for an isolated notification service";
+  }
+  ASSERT_FALSE(session.address.isEmpty());
+  auto server = QDBusConnection::connectToBus(session.address, "tray-test-server");
+  auto replacement = QDBusConnection::connectToBus(session.address, "tray-test-replacement");
+  const auto client = QDBusConnection::connectToBus(session.address, "tray-test-client");
+  NotificationServer original;
+  NotificationServer next;
+  ASSERT_TRUE(server.registerVirtualObject(path, &original));
+  ASSERT_TRUE(replacement.registerVirtualObject(path, &next));
+  ASSERT_TRUE(server.registerService(service));
+
+  auto backend = std::make_unique<tray_qt::Notification>(client);
+  const auto settled = [native = backend.get()]() {
+    return native->findChild<QDBusPendingCallWatcher *>() == nullptr;
+  };
+  QList<tray_notification_id> clicks;
+  tray_qt::NotificationCenter center(std::move(backend));
+  tray_notification message {"Pending", "Click", nullptr, TRAY_NOTIFICATION_PERSISTENT, [](tray_notification_id id, auto *context) {
+                               static_cast<QList<tray_notification_id> *>(context)->append(id);
+                             },
+                             &clicks};
+
+  // Hold one Notify reply, then two GetCapabilities replies from the same owner.
+  const auto submitted = center.post(message);
+  ASSERT_TRUE(waitFor([&original]() {
+    return original.pending.size() == 1;
+  }));
+  original.delayCapabilities = true;
+  message.title = "Pairing";
+  const auto waiting = center.post(message);
+  const auto cancelled = center.post(message);
+  ASSERT_TRUE(waitFor([&original]() {
+    return original.pendingReplies.size() == 3;
+  }));
+  ASSERT_TRUE(center.close(cancelled));
+
+  ASSERT_TRUE(server.unregisterService(service));
+  ASSERT_TRUE(replacement.registerService(service));
+  original.releasePending(server);
+  ASSERT_TRUE(waitFor(settled));
+  QCoreApplication::sendPostedEvents(&center, QEvent::MetaCall);
+
+  EXPECT_EQ(original.id, 1u);
+  EXPECT_EQ(next.id, 0u);
+  EXPECT_FALSE(center.close(submitted));
+  EXPECT_TRUE(clicks.isEmpty());
+  const auto fallback = center.fallbackMessages();
+  ASSERT_EQ(fallback.size(), 1);
+  EXPECT_EQ(fallback.first().title, "Pairing");
+  center.finish(fallback.firstKey(), true);
+  center.finish(fallback.firstKey(), true);
+  EXPECT_EQ(clicks, QList<tray_notification_id> {waiting});
+  EXPECT_TRUE(center.fallbackMessages().isEmpty());
+}
+
 TEST(LinuxNotificationTest, RoutesIndependentDefaultActionsOnAPrivateBus) {
   PrivateBus session;
   if (!session.start()) {

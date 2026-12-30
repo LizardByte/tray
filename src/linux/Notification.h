@@ -56,7 +56,12 @@ namespace tray_qt {
       std::shared_ptr<QTemporaryFile> image;
     };
 
-    bool discardIfStale(quint64 token, quint64 epoch, const QString &owner);
+    enum class Stage {
+      Preparing,
+      Submitted,
+    };
+
+    bool discardIfStale(quint64 token, quint64 epoch, const QString &owner, Stage stage);
     void queryCapabilities(quint64 token, const Message &message, const QString &owner);
     void sendNotification(quint64 token, const Message &message, const Delivery &delivery, bool markup);
     void withdraw(const Delivery &delivery);
