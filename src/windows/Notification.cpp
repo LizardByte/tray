@@ -8,6 +8,9 @@
 #include <ShObjIdl.h>
 #include <winrt/windows.data.xml.dom.h>
 #include <winrt/windows.foundation.h>
+#ifdef TRAY_ENABLE_TEST_HOOKS
+  #include <winrt/windows.foundation.collections.h>
+#endif
 #include <winrt/windows.ui.notifications.h>
 
 // standard includes
@@ -40,6 +43,18 @@ namespace tray_qt {
       const auto desktop = QGuiApplication::desktopFileName();
       // The default Linux desktop file name is not a registered Windows identifier.
       return desktop.endsWith(QStringLiteral(".desktop")) ? QString() : desktop;
+    }
+
+    /** @brief A first toast can precede creation of the app's notification settings entry. */
+    bool notificationsEnabled(const ToastNotifier &notifier) {
+      try {
+        return notifier.Setting() == NotificationSetting::Enabled;
+      } catch (const winrt::hresult_error &error) {
+        if (error.code() != HRESULT_FROM_WIN32(ERROR_NOT_FOUND)) {
+          throw;
+        }
+        return true;
+      }
     }
 
     /** @brief Build escaped ToastGeneric XML. Windows requires a button on reminders. */
@@ -93,7 +108,7 @@ namespace tray_qt {
         try {
           const winrt::hstring appId(id.toStdWString());
           const auto notifier = ToastNotificationManager::CreateToastNotifier(appId);
-          if (notifier.Setting() != NotificationSetting::Enabled) {
+          if (!notificationsEnabled(notifier)) {
             return false;
           }
           auto image = notificationImage(message.icon);
@@ -129,6 +144,27 @@ namespace tray_qt {
           return false;
         }
       }
+
+#ifdef TRAY_ENABLE_TEST_HOOKS
+      bool delivered(quint64 token) const override {
+        const auto it = active.find(token);
+        if (it == active.end()) {
+          return false;
+        }
+        const auto &toast = it->second;
+        try {
+          // Show() can return successfully even when Windows rejects the toast later.
+          for (const auto &item : ToastNotificationManager::History().GetHistory(toast.appId)) {
+            if (item.Tag() == toast.notification.Tag() && item.Group() == toast.notification.Group()) {
+              return true;
+            }
+          }
+        } catch (const winrt::hresult_error &error) {
+          qWarning() << "Cannot query Windows toast history" << error.code().value;
+        }
+        return false;
+      }
+#endif
 
       void close(quint64 token) override {
         auto entry = active.extract(token);

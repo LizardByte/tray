@@ -51,6 +51,15 @@ namespace tray_qt {
      */
     virtual void close(quint64 token) = 0;
 
+#ifdef TRAY_ENABLE_TEST_HOOKS
+    /**
+     * @brief Check whether the desktop has acknowledged this delivery.
+     * @param token Delivery to look up.
+     * @return True once the desktop has a matching notification.
+     */
+    virtual bool delivered(quint64 token) const = 0;
+#endif
+
     std::shared_ptr<NotificationEvents> events = std::make_shared<NotificationEvents>();  ///< Event relay for asynchronous delivery.
   };
 
@@ -78,6 +87,21 @@ namespace tray_qt {
     bool hasBackend() const {
       return backend != nullptr;
     }
+
+#ifdef TRAY_ENABLE_TEST_HOOKS
+    /**
+     * @brief Inspect the current delivery, including asynchronous failure and replacement.
+     * @param id Public handle.
+     * @return One for native delivery, zero while pending, or -1 for fallback or an inactive handle.
+     */
+    int nativeStatus(tray_notification_id id) const {
+      const auto it = entries.constFind(id);
+      if (it == entries.cend() || it->fallback || !backend) {
+        return -1;
+      }
+      return backend->delivered(it->token) ? 1 : 0;
+    }
+#endif
 
     /**
      * @brief Post a new message and return its public handle.

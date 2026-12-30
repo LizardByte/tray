@@ -3,6 +3,8 @@ cmake_minimum_required(VERSION 3.13)
 
 project(test_tray)
 
+option(TRAY_TEST_NATIVE_NOTIFICATIONS "Require native desktop delivery and capture notification screenshots" OFF)
+
 # Add GoogleTest directory to the project
 set(GTEST_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../third-party/lizardbyte-common/third-party/googletest")
 
@@ -59,6 +61,23 @@ target_compile_definitions(${PROJECT_NAME} PUBLIC ${TEST_DEFINITIONS})
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET Qt${TRAY_QT_VERSION}::DBus)
     target_link_libraries(${PROJECT_NAME} Qt${TRAY_QT_VERSION}::DBus)
     target_compile_definitions(${PROJECT_NAME} PRIVATE TRAY_HAS_DBUS)
+endif()
+if(TRAY_TEST_NATIVE_NOTIFICATIONS)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE TRAY_TEST_NATIVE_NOTIFICATIONS)
+    if(WIN32 AND TRAY_HAS_WINRT)
+        target_sources(${PROJECT_NAME} PRIVATE windows_notifications.cpp)
+        target_link_libraries(${PROJECT_NAME} advapi32 shell32 runtimeobject)
+    elseif(APPLE)
+        set_target_properties(${PROJECT_NAME} PROPERTIES
+                MACOSX_BUNDLE TRUE
+                MACOSX_BUNDLE_GUI_IDENTIFIER dev.lizardbyte.tray.tests
+                MACOSX_BUNDLE_BUNDLE_NAME "Tray Tests")
+        target_sources(${PROJECT_NAME} PRIVATE macos_notifications.mm)
+        set_source_files_properties(macos_notifications.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+        target_link_libraries(${PROJECT_NAME} "-framework UserNotifications")
+    elseif(NOT (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET Qt${TRAY_QT_VERSION}::DBus))
+        message(FATAL_ERROR "Native notification tests require a platform backend (Qt DBus or C++/WinRT)")
+    endif()
 endif()
 target_link_options(${PROJECT_NAME} PRIVATE)
 

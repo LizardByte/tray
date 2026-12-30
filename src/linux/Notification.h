@@ -34,6 +34,13 @@ namespace tray_qt {
      */
     void close(quint64 token) override;
 
+#ifdef TRAY_ENABLE_TEST_HOOKS
+    bool delivered(quint64 token) const override {
+      const auto it = deliveries.constFind(token);
+      return it != deliveries.cend() && it->id != 0;
+    }
+#endif
+
   private slots:
     void onAction(uint id, const QString &action);
     void onClosed(uint id, uint reason);

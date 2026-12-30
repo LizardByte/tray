@@ -182,6 +182,19 @@ Execute the `tests` application:
 ./build/tests/test_tray
 ```
 
+### Native notification tests
+
+CI configures CMake with `-DTRAY_TEST_NATIVE_NOTIFICATIONS=ON`. These desktop tests require
+delivery through the platform service. A missing backend, Qt fallback or timeout fails the run.
+The screenshot suite captures both a default notification and its persistent replacement, alongside
+the original Qt screenshots. Simulated clicks test callback routing separately.
+
+Use an interactive desktop with a session bus and notification service on Linux. On Windows the
+test process registers a temporary AppUserModelID for the current user and removes it at teardown.
+On macOS the option builds `tests/test_tray.app`. Sign the bundle, install `cliclick` and run
+`test_tray` from `Contents/MacOS`. The test app requests provisional permission and opens
+Notification Center to capture the delivered notifications.
+
 ## 📘 Icon formats
 
 The `icon` and `notification_icon` fields can be a path to an image file or an icon theme name. Relative file paths

@@ -143,6 +143,13 @@ extern "C" {
 
 #ifdef TRAY_ENABLE_TEST_HOOKS
   /**
+   * @brief Check native delivery of a notification in tests.
+   * @param id Independent notification handle, or zero for the legacy message.
+   * @return One if delivered, zero if pending, or -1 on fallback or an inactive handle.
+   */
+  int tray_notification_native_status(tray_notification_id id);
+
+  /**
    * @brief Simulate a specific independent notification click.
    * @param id Handle returned by tray_notify().
    */

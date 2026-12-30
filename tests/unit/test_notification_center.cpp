@@ -21,6 +21,11 @@ namespace {
       deliveries.remove(token);
     }
 
+    bool delivered(quint64 token) const override {
+      return token == acknowledged;
+    }
+
+    quint64 acknowledged = 0;
     QMap<quint64, tray_qt::Message> deliveries;
   };
 
@@ -40,6 +45,9 @@ TEST(NotificationCenterTest, UpdatesRejectStaleActivationsAndKeepThePublicHandle
   const auto first = center.post(message);
   const auto original = native.deliveries.firstKey();
   text[0] = 'X';
+  EXPECT_EQ(center.nativeStatus(first), 0);
+  native.acknowledged = original;
+  EXPECT_EQ(center.nativeStatus(first), 1);
   EXPECT_EQ(native.deliveries.first().text, "Original");
   EXPECT_TRUE(native.deliveries.first().persistent);
   message.text = "Second";
@@ -49,6 +57,7 @@ TEST(NotificationCenterTest, UpdatesRejectStaleActivationsAndKeepThePublicHandle
   message.text = "Updated";
   ASSERT_TRUE(center.update(first, message));
   const auto updated = native.deliveries.lastKey();
+  EXPECT_EQ(center.nativeStatus(first), 0);
   EXPECT_EQ(native.deliveries.size(), 2);
   EXPECT_EQ(native.deliveries.last().text, "Updated");
   center.finish(original, true);
@@ -80,12 +89,16 @@ TEST(NotificationCenterTest, LateFailuresAndDismissalsAreScopedToOneDelivery) {
   ASSERT_TRUE(center.close(first));
   const auto second = center.post(message);
   const auto secondToken = native.deliveries.lastKey();
+  native.acknowledged = secondToken;
+  EXPECT_EQ(center.nativeStatus(second), 1);
   emit native.events->failed(secondToken);
   emit native.events->finished(secondToken, true);
   const auto third = center.post(message);
   emit native.events->finished(native.deliveries.lastKey(), false);
   QCoreApplication::sendPostedEvents(&center, QEvent::MetaCall);
   EXPECT_TRUE(clicks.empty());
+  EXPECT_EQ(center.nativeStatus(second), -1);
+  EXPECT_EQ(center.nativeStatus(third), -1);
   EXPECT_FALSE(center.close(third));
   ASSERT_EQ(center.fallbackMessages().size(), 1);
   center.finish(center.fallbackMessages().firstKey(), true);
@@ -105,6 +118,7 @@ TEST(NotificationCenterTest, IndependentCloseAllPreservesLegacyAndAllowsReentry)
   const tray_notification message {nullptr, "Fallback", nullptr, TRAY_NOTIFICATION_DEFAULT, nullptr, nullptr};
   const auto first = center.post(message);
   const auto second = center.post(message);
+  EXPECT_EQ(center.nativeStatus(first), -1);
   ASSERT_EQ(center.fallbackMessages().size(), 3);
   EXPECT_FALSE(center.close(0));
   EXPECT_TRUE(center.close(first));

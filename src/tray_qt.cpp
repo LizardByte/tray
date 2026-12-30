@@ -284,6 +284,14 @@ extern "C" {
   }
 
 #ifdef TRAY_ENABLE_TEST_HOOKS
+  int tray_notification_native_status(tray_notification_id id) {
+    int status = -1;
+    tray_qt::on_tray_thread([&status, id](auto &, auto &center) {
+      status = center.nativeStatus(id);
+    });
+    return status;
+  }
+
   void tray_simulate_notification_click_by_id(tray_notification_id id) {
     if (id) {
       tray_qt::on_tray_thread([id](auto &, auto &center) {

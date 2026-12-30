@@ -122,8 +122,10 @@ TEST(LinuxNotificationTest, RoutesIndependentDefaultActionsOnAPrivateBus) {
   };
 
   ASSERT_TRUE(notification.show(11, message));
+  EXPECT_FALSE(notification.delivered(11));
   ASSERT_TRUE(waitFor(delivered));
   ASSERT_EQ(handler.id, 1u);
+  EXPECT_TRUE(notification.delivered(11));
   ASSERT_EQ(handler.arguments.size(), 8);
   EXPECT_EQ(handler.arguments.at(2).toString(), "mail-message-new");
   EXPECT_EQ(handler.arguments.at(3).toString(), "Pairing");
@@ -147,6 +149,7 @@ TEST(LinuxNotificationTest, RoutesIndependentDefaultActionsOnAPrivateBus) {
     return !clicks.isEmpty();
   }));
   EXPECT_EQ(clicks, QList<quint64> {11});
+  EXPECT_FALSE(notification.delivered(11));
 
   auto close = QDBusMessage::createSignal(path, service, "NotificationClosed");
   ASSERT_TRUE(server.send(close << 2u << 2u));

@@ -424,6 +424,51 @@ TEST_P(TrayNotificationIconTest, TestNotificationDisplay) {
   waitForNativeNotificationTimeout();
 }
 
+#ifdef TRAY_TEST_NATIVE_NOTIFICATIONS
+/** @brief Capture native default and persistent notifications without accepting a Qt balloon. */
+TEST_F(TrayTest, NativeNotificationScreenshots) {
+  const auto reason = nativeNotificationSkipReason();
+  ASSERT_TRUE(reason.empty()) << reason;
+  trayRunning = tray_init(&testTray) == 0;
+  ASSERT_TRUE(trayRunning);
+  WaitForTrayReady();
+
+  const auto captureNative = [this](tray_notification_id id, const std::string &name) {
+    ASSERT_TRUE(verifyNotificationDelivery(id));
+    WaitForNotificationReady();
+  #ifdef __APPLE__
+    // Provisional notifications appear only in Notification Center on the macOS runner.
+    ASSERT_TRUE(openTestNotificationCenter());
+  #endif
+    EXPECT_TRUE(captureScreenshot(name));
+  #ifdef __APPLE__
+    closeTestNotificationCenter();
+  #endif
+    tray_loop(0);
+    EXPECT_EQ(tray_notification_native_status(id), 1);
+  };
+
+  tray_notification message {"Stream started", "Connected to the desktop", TRAY_ICON_PNG, TRAY_NOTIFICATION_DEFAULT, nullptr, nullptr};
+  const auto id = tray_notify(&message);
+  ASSERT_NO_FATAL_FAILURE(captureNative(id, "tray_notification_native_default"));
+
+  message = {
+    "Pairing request",
+    "Click to enter a PIN",
+    TRAY_ICON_SVG,
+    TRAY_NOTIFICATION_PERSISTENT,
+    [](tray_notification_id, void *) {
+      ADD_FAILURE() << "The screenshot test did not activate the pairing request";
+    },
+    nullptr,
+  };
+  ASSERT_EQ(tray_notification_update(id, &message), 0);
+  ASSERT_NO_FATAL_FAILURE(captureNative(id, "tray_notification_native_persistent"));
+  EXPECT_EQ(tray_notification_close(id), 0);
+  EXPECT_EQ(tray_notification_native_status(id), -1);
+}
+#endif
+
 TEST_P(TrayNotificationIconTest, TestNotificationCallback) {
   if (const std::string skipReason = nativeNotificationSkipReason(); !skipReason.empty()) {
     GTEST_SKIP() << skipReason;
@@ -663,6 +708,12 @@ TEST_P(TrayNotificationIconTest, TestNotificationCallbackFiredOnClick) {
 
   // Allow the notification to be sent before simulating the click.
   WaitForTrayReady();
+#if defined(TRAY_TEST_NATIVE_NOTIFICATIONS) && defined(TRAY_HAS_DBUS)
+  if (lizardbyte::common::is_github_actions()) {
+    // The Linux CI job uses Plasma, where clickable legacy messages must use D-Bus.
+    ASSERT_EQ(tray_notification_native_status(0), 1);
+  }
+#endif
 
   tray_simulate_notification_click();
   tray_loop(0);

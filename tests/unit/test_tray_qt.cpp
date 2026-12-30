@@ -402,15 +402,16 @@ TEST_F(TrayQtCoverageTest, IndependentNotificationsSurviveTrayUpdates) {
     &clicks,
   };
   const auto first = tray_notify(&message);
-  ASSERT_NE(first, 0u);
+  ASSERT_TRUE(verifyNotificationDelivery(first));
   message.lifetime = TRAY_NOTIFICATION_DEFAULT;
   message.text = "Stream started";
   const auto second = tray_notify(&message);
-  ASSERT_NE(second, 0u);
+  ASSERT_TRUE(verifyNotificationDelivery(second));
   ASSERT_NE(second, first);
   tray_update(trayData);
   message.text = "Stream stopped";
   ASSERT_EQ(tray_notification_update(second, &message), 0);
+  ASSERT_TRUE(verifyNotificationDelivery(second));
   message.text = "";
   EXPECT_EQ(tray_notification_update(first, &message), -1);
   EXPECT_EQ(tray_notify(&message), 0u);
@@ -429,7 +430,7 @@ TEST_F(TrayQtCoverageTest, NotificationHandlesDoNotOutliveTheTray) {
   InitTray();
   const tray_notification message {nullptr, "Message", nullptr, TRAY_NOTIFICATION_DEFAULT, nullptr, nullptr};
   const auto id = tray_notify(&message);
-  ASSERT_NE(id, 0u);
+  ASSERT_TRUE(verifyNotificationDelivery(id));
   tray_exit();
   trayRunning = false;
   EXPECT_EQ(tray_notify(&message), 0u);
@@ -443,6 +444,7 @@ TEST_F(TrayQtCoverageTest, NotificationHandlesDoNotOutliveTheTray) {
   InitTray();
   EXPECT_EQ(tray_notification_update(id, &message), -1);
   const auto next = tray_notify(&message);
+  ASSERT_TRUE(verifyNotificationDelivery(next));
   EXPECT_NE(next, id);
   tray_notification_close_all();
   EXPECT_EQ(tray_notification_close(next), -1);

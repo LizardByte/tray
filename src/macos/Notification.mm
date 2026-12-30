@@ -107,6 +107,24 @@ namespace tray_qt {
         return true;
       }
 
+#ifdef TRAY_ENABLE_TEST_HOOKS
+      bool delivered(quint64 token) const override {
+        NSString *identifier = identifierFor(token);
+        dispatch_semaphore_t ready = dispatch_semaphore_create(0);
+        __block bool found = false;
+        [UNUserNotificationCenter.currentNotificationCenter getDeliveredNotificationsWithCompletionHandler:^(NSArray<UNNotification *> *notifications) {
+          for (UNNotification *notification in notifications) {
+            if ([notification.request.identifier isEqualToString:identifier]) {
+              found = true;
+              break;
+            }
+          }
+          dispatch_semaphore_signal(ready);
+        }];
+        return dispatch_semaphore_wait(ready, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC)) == 0 && found;
+      }
+#endif
+
       void close(quint64 token) override {
         auto entry = active.extract(token);
         if (!entry.empty()) {

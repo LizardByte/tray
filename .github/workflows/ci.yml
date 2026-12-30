@@ -46,11 +46,14 @@ jobs:
     permissions:
       contents: read
     runs-on: ${{ matrix.os }}
+    env:
+      TEST_DIR: ${{ matrix.test_dir || 'build/tests' }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: macos-latest
+            test_dir: build/tests/test_tray.app/Contents/MacOS
             shell: "bash"
             qt_version: '6'
           - os: ubuntu-latest
@@ -179,6 +182,7 @@ jobs:
 
           cmake \
             -DBUILD_DOCS=${DOCS} \
+            -DTRAY_TEST_NATIVE_NOTIFICATIONS=ON \
             -DCMAKE_BUILD_TYPE:STRING=Debug \
             -B build \
             -G Ninja \
@@ -186,6 +190,10 @@ jobs:
 
       - name: Build
         run: ninja -C build
+
+      - name: Sign test app for Notification Center
+        if: runner.os == 'macOS'
+        run: codesign --force --sign - build/tests/test_tray.app
 
       - name: Init tray icon (Windows)
         if: runner.os == 'Windows'
@@ -198,11 +206,19 @@ jobs:
 
       - name: Run tests
         id: test
-        timeout-minutes: 3
-        working-directory: build/tests
+        timeout-minutes: 5
+        working-directory: ${{ env.TEST_DIR }}
         env:
+          QT_FORCE_STDERR_LOGGING: '1'
+          # The virtual desktop starts Plasma in another process.
+          XDG_CURRENT_DESKTOP: ${{ runner.os == 'Linux' && 'KDE' || '' }}
           QT_QPA_PLATFORMTHEME: ${{ runner.os == 'Linux' && matrix.qt_version == '5' && 'gtk3' || '' }}
-        run: ./test_tray --gtest_color=yes --gtest_output=xml:test_results.xml
+        run: |
+          set -e
+          ./test_tray --gtest_color=yes --gtest_output=xml:test_results.xml
+          # A skipped screenshot fixture must not count as successful native coverage.
+          test -s screenshots/tray_notification_native_default.png
+          test -s screenshots/tray_notification_native_persistent.png
 
       - name: Upload screenshots
         if: >-
@@ -211,7 +227,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: tray-screenshots-${{ runner.os }}${{ matrix.qt_version && format('-qt{0}', matrix.qt_version) || '' }}
-          path: build/tests/screenshots
+          path: ${{ env.TEST_DIR }}/screenshots
           if-no-files-found: error
 
       - name: Generate gcov report
@@ -267,7 +283,7 @@ jobs:
         with:
           disable_search: true
           fail_ci_if_error: true
-          files: ./build/tests/test_results.xml
+          files: ${{ env.TEST_DIR }}/test_results.xml
           flags: "${{ steps.codecov_flags.outputs.flags }}"
           report_type: test_results
           token: ${{ secrets.CODECOV_TOKEN }}
