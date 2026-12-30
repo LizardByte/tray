@@ -111,7 +111,7 @@ namespace tray_qt {
           if (!notificationsEnabled(notifier)) {
             return false;
           }
-          auto image = notificationImage(message.icon);
+          auto image = notificationImage(message.icon, trayIcon);
           winrt::Windows::Data::Xml::Dom::XmlDocument document;
           document.LoadXml(toastXml(message, image.get()).toStdWString());
           ToastNotification notification(document);

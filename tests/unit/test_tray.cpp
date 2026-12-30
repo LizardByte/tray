@@ -20,10 +20,7 @@
 
 #ifdef TRAY_TEST_NATIVE_NOTIFICATIONS
   // qt includes
-  #include <QFile>
   #include <QIcon>
-  #include <QScopeGuard>
-  #include <QTemporaryDir>
 #endif
 
 // local includes
@@ -64,6 +61,15 @@ namespace {
 
   void PrintTo(const TrayIconParam &param, std::ostream *os) {
     *os << param.name;
+  }
+
+  void verifyPlasmaNotification() {
+#if defined(TRAY_TEST_NATIVE_NOTIFICATIONS) && defined(TRAY_HAS_DBUS)
+    if (lizardbyte::common::is_github_actions()) {
+      // CI runs Plasma, where both custom icons and click actions require D-Bus.
+      EXPECT_EQ(tray_notification_native_status(0), 1);
+    }
+#endif
   }
 
   std::string nativeNotificationSkipReason() {
@@ -422,6 +428,7 @@ TEST_P(TrayNotificationIconTest, TestNotificationDisplay) {
   tray_update(&testTray);
 
   WaitForNotificationReady();
+  verifyPlasmaNotification();
   EXPECT_TRUE(captureScreenshot(std::string("tray_notification_") + iconParam.name + "_icon"));
 
   // Clear notification
@@ -456,19 +463,6 @@ TEST_F(TrayTest, NativeNotificationScreenshots) {
     EXPECT_EQ(tray_notification_native_status(id), 1);
   };
 
-  // This name is available only through Qt, independent of the runner's installed themes.
-  QTemporaryDir theme;
-  ASSERT_TRUE(theme.isValid());
-  ASSERT_TRUE(QFile::copy(TRAY_ICON2_PNG, theme.filePath("tray-test-message.png")));
-  const auto restoreTheme = qScopeGuard([paths = QIcon::fallbackSearchPaths(), name = QIcon::themeName()]() {
-    QIcon::setFallbackSearchPaths(paths);
-    QIcon::setThemeName(name);
-  });
-  QIcon::setThemeName("hicolor");
-  QIcon::setFallbackSearchPaths({theme.path()});
-  constexpr auto themeIcon = "tray-test-message";
-  ASSERT_FALSE(QIcon::fromTheme(themeIcon).pixmap(64, 64).isNull());
-
   tray_notification message {"Stream started", "PNG file", TRAY_ICON_PNG, TRAY_NOTIFICATION_DEFAULT, nullptr, nullptr};
   const auto id = tray_notify(&message);
   ASSERT_NO_FATAL_FAILURE(captureNative(id, "tray_notification_native_png_icon"));
@@ -478,8 +472,10 @@ TEST_F(TrayTest, NativeNotificationScreenshots) {
   ASSERT_EQ(tray_notification_update(id, &message), 0);
   ASSERT_NO_FATAL_FAILURE(captureNative(id, "tray_notification_native_ico_icon"));
 
-  message.text = "Qt theme icon";
-  message.icon = themeIcon;
+  ASSERT_FALSE(QIcon::fromTheme(TRAY_ICON_THEMED).pixmap(64, 64).isNull()) << "Missing theme icon: " << TRAY_ICON_THEMED;
+  message.title = "Qt theme icon";
+  message.text = TRAY_ICON_THEMED;
+  message.icon = TRAY_ICON_THEMED;
   ASSERT_EQ(tray_notification_update(id, &message), 0);
   ASSERT_NO_FATAL_FAILURE(captureNative(id, "tray_notification_native_themed_icon"));
 
@@ -739,12 +735,7 @@ TEST_P(TrayNotificationIconTest, TestNotificationCallbackFiredOnClick) {
 
   // Allow the notification to be sent before simulating the click.
   WaitForTrayReady();
-#if defined(TRAY_TEST_NATIVE_NOTIFICATIONS) && defined(TRAY_HAS_DBUS)
-  if (lizardbyte::common::is_github_actions()) {
-    // The Linux CI job uses Plasma, where clickable legacy messages must use D-Bus.
-    ASSERT_EQ(tray_notification_native_status(0), 1);
-  }
-#endif
+  verifyPlasmaNotification();
 
   tray_simulate_notification_click();
   tray_loop(0);

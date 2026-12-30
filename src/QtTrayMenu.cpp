@@ -24,6 +24,7 @@
 #endif
 
 // local includes
+#include "NotificationImage.h"
 #include "QtTrayMenu.h"
 
 #if defined(_WIN32)
@@ -152,6 +153,7 @@ int QtTrayMenu::init(struct tray *tray, const bool notification, [[maybe_unused]
     connect(center.get(), &tray_qt::NotificationCenter::showFallback, this, &QtTrayMenu::showFallback);
     connect(center.get(), &tray_qt::NotificationCenter::fallbackChanged, this, &QtTrayMenu::refreshNotifications);
   }
+  center->setTrayIcon(trayIcon->icon());
   connect(this, &QtTrayMenu::update, this, &QtTrayMenu::onUpdate, Qt::UniqueConnection);
   connect(this, &QtTrayMenu::exit, this, &QtTrayMenu::onExitRequested, Qt::UniqueConnection);
   connect(this, &QtTrayMenu::showMenu, this, &QtTrayMenu::onShowMenu, Qt::UniqueConnection);
@@ -176,6 +178,7 @@ void QtTrayMenu::onUpdate(struct tray *tray, const bool notify) {
   this->trayStruct = tray;
   if (const auto newIcon = lookupIcon(trayStruct->icon, useTemplateIcon); !newIcon.isNull()) {
     trayIcon->setIcon(newIcon);
+    center->setTrayIcon(newIcon);
   }
   trayIcon->setToolTip(QString::fromUtf8(trayStruct->tooltip));
 
@@ -287,10 +290,10 @@ void QtTrayMenu::createNotification() {
     trayStruct->notification_cb != nullptr,
     true,
   };
-  // Preserve the original tray_update behavior except for Plasma's missing default action.
+  // On Plasma, QSystemTrayIcon can omit both the custom icon and the default click action.
   bool native = false;
 #ifdef TRAY_HAS_DBUS
-  native = message.clickable && qEnvironmentVariable("XDG_CURRENT_DESKTOP").split(':').contains("KDE", Qt::CaseInsensitive);
+  native = (message.clickable || !message.icon.isEmpty()) && qEnvironmentVariable("XDG_CURRENT_DESKTOP").split(':').contains("KDE", Qt::CaseInsensitive);
 #endif
   center->legacy(message, trayStruct->notification_cb, native);
 }
@@ -408,7 +411,7 @@ void QtTrayMenu::showFallback(const tray_qt::Message &message) {
   if (message.icon.isEmpty()) {
     trayIcon->showMessage(message.title, message.text, QSystemTrayIcon::Information, timeout);
   } else {
-    trayIcon->showMessage(message.title, message.text, lookupIcon(message.icon), timeout);
+    trayIcon->showMessage(message.title, message.text, tray_qt::notificationIcon(message.icon, trayIcon->icon()), timeout);
   }
 }
 

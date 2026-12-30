@@ -65,11 +65,11 @@ namespace tray_qt {
     }
 
     // The daemon cannot see application-specific Qt themes and may lack an ICO decoder.
-    // Keep the PNG alive until withdrawal and let the daemon resolve names unknown to Qt.
+    // Convert those icons with the same fallback artwork as the other platforms.
     QFileInfo file(message.icon);
     std::shared_ptr<QTemporaryFile> image;
     if (!file.isFile() || file.suffix().compare(QStringLiteral("ico"), Qt::CaseInsensitive) == 0) {
-      image = notificationImage(message.icon);
+      image = notificationImage(message.icon, trayIcon);
       if (image) {
         file.setFile(image->fileName());
       }
@@ -85,9 +85,10 @@ namespace tray_qt {
     auto request = QDBusMessage::createMethodCall(service, path, service, QStringLiteral("Notify"));
     request << QGuiApplication::applicationDisplayName() << 0u << icon << message.title << message.text.toHtmlEscaped()
             << actions << notificationHints() << timeout;
-    deliveries.insert(token, Delivery {0, message.clickable, {}, std::move(image)});
+    deliveries.insert(token, Delivery {0, message.clickable, {}, {}});
+    // Keep the image until the daemon replies even if the caller cancels immediately.
     auto *watcher = new QDBusPendingCallWatcher(bus.asyncCall(request), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, token, epoch = generation](QDBusPendingCallWatcher *reply) {
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, token, epoch = generation, image = std::move(image)](QDBusPendingCallWatcher *reply) {
       reply->deleteLater();
       if (epoch != generation) {
         return;
@@ -108,6 +109,7 @@ namespace tray_qt {
       }
       it->id = result.value();
       it->owner = owner;
+      it->image = image;
     });
     return true;
   }

@@ -8,6 +8,7 @@
 
 #include <functional>
 #include <memory>
+#include <QIcon>
 #include <QMap>
 #include <QObject>
 #include <QString>
@@ -60,6 +61,7 @@ namespace tray_qt {
     virtual bool delivered(quint64 token) const = 0;
 #endif
 
+    QIcon trayIcon;  ///< Current artwork for unresolved notification icon names.
     std::shared_ptr<NotificationEvents> events = std::make_shared<NotificationEvents>();  ///< Event relay for asynchronous delivery.
   };
 
@@ -79,6 +81,16 @@ namespace tray_qt {
      * @param backend Platform notification adapter, if available.
      */
     explicit NotificationCenter(std::unique_ptr<NotificationBackend> backend);
+
+    /**
+     * @brief Update the fallback artwork for native notifications.
+     * @param icon Current tray icon.
+     */
+    void setTrayIcon(const QIcon &icon) {
+      if (backend) {
+        backend->trayIcon = icon;
+      }
+    }
 
     /**
      * @brief Whether a native backend was built for this platform.
@@ -125,7 +137,7 @@ namespace tray_qt {
     /** @brief Close only independent notifications. */
     void closeAll();
     /**
-     * @brief Replace the legacy message, using native delivery for KDE actions.
+     * @brief Replace the legacy message, using native delivery for KDE icons and actions.
      * @param message Snapshot of the tray fields.
      * @param callback Single-use activation callback.
      * @param native Try the native service before Qt.

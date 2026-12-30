@@ -148,7 +148,7 @@ private:
   void showFallback(const tray_qt::Message &message);
   void updateMenu(struct tray_menu *items);
   /**
-   * @brief Find artwork for the tray or a notification.
+   * @brief Find artwork for the tray.
    * @param icon Icon path or theme name.
    * @param useTemplate Whether to mark file-backed artwork as a template image.
    * @return The requested icon or a fallback icon.

@@ -4,6 +4,7 @@
  */
 #include <Windows.h>
 // Windows shell and runtime
+#include <filesystem>
 #include <gtest/gtest.h>
 #include <roapi.h>
 #include <ShObjIdl.h>
@@ -24,6 +25,11 @@ namespace {
       registration = path;
       constexpr wchar_t name[] = L"Tray Tests";
       ASSERT_EQ(RegSetValueExW(key, L"DisplayName", 0, REG_SZ, reinterpret_cast<const BYTE *>(name), sizeof(name)), ERROR_SUCCESS);
+      // WinRT uses the registered app icon in the header, separate from the toast artwork.
+      const auto icon = std::filesystem::absolute(L"icon.png");
+      ASSERT_TRUE(std::filesystem::is_regular_file(icon));
+      const auto bytes = static_cast<DWORD>((icon.native().size() + 1) * sizeof(wchar_t));
+      ASSERT_EQ(RegSetValueExW(key, L"IconUri", 0, REG_EXPAND_SZ, reinterpret_cast<const BYTE *>(icon.c_str()), bytes), ERROR_SUCCESS);
       ASSERT_HRESULT_SUCCEEDED(SetCurrentProcessExplicitAppUserModelID(id.c_str()));
     }
 

@@ -123,9 +123,6 @@ namespace tray_qt {
     return platforms;
   }
 
-  /**
-   * @brief Configure Linux Qt platform candidates with a headless fallback.
-   */
   void configure_platform() {
 #if defined(__linux__)
     const auto requested_platform = qgetenv("QT_QPA_PLATFORM");

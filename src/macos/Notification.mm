@@ -78,7 +78,7 @@ namespace tray_qt {
         UNMutableNotificationContent *content = [[UNMutableNotificationContent alloc] init];
         content.title = message.title.toNSString();
         content.body = message.text.toNSString();
-        const std::shared_ptr<QTemporaryFile> image = notificationImage(message.icon);
+        const std::shared_ptr<QTemporaryFile> image = notificationImage(message.icon, trayIcon);
         if (image) {
           NSURL *url = [NSURL fileURLWithPath:image->fileName().toNSString()];
           UNNotificationAttachment *attachment = [UNNotificationAttachment attachmentWithIdentifier:@"icon" URL:url options:nil error:nullptr];

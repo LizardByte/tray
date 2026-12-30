@@ -17,12 +17,14 @@
   #include <QFileInfo>
   #include <QGuiApplication>
   #include <QImage>
+  #include <QPixmap>
   #include <QProcess>
   #include <QStandardPaths>
   #include <QUrl>
 
   // local includes
   #include "src/linux/Notification.h"
+  #include "src/tray_qt.h"
 
 namespace {
   const auto service = QStringLiteral("org.freedesktop.Notifications");
@@ -44,6 +46,7 @@ namespace {
   class NotificationServer final: public QDBusVirtualObject {
   public:
     bool reject = false;
+    bool receivedArtwork = false;
     uint id = 0;
     QList<uint> withdrawn;
     QVariantList arguments;
@@ -64,6 +67,7 @@ namespace {
         return connection.send(message.createErrorReply(QDBusError::Failed, "Notification rejected"));
       }
       arguments = message.arguments();
+      receivedArtwork = QFileInfo::exists(arguments.at(2).toUrl().toLocalFile());
       return connection.send(message.createReply(QVariant::fromValue(++id)));
     }
   };
@@ -86,13 +90,13 @@ TEST(LinuxNotificationTest, RoutesIndependentDefaultActionsOnAPrivateBus) {
     GTEST_SKIP() << "dbus-daemon is required for an isolated notification service";
   }
 
-  int argc = 3;
+  int argc = 1;
   std::string name = "tray-test";
-  std::string platform = "-platform";
-  std::string offscreen = "offscreen";
-  std::array<char *, 4> argv {name.data(), platform.data(), offscreen.data(), nullptr};
+  std::array<char *, 2> argv {name.data(), nullptr};
   std::unique_ptr<QGuiApplication> app;
   if (!QCoreApplication::instance()) {
+    // Qt caches icon theme settings from the first GUI application in the process.
+    tray_qt::configure_platform();
     app = std::make_unique<QGuiApplication>(argc, argv.data());
   }
   PrivateBus session;
@@ -169,16 +173,24 @@ TEST(LinuxNotificationTest, RoutesIndependentDefaultActionsOnAPrivateBus) {
 
   message.clickable = false;
   message.persistent = false;
+  notification.trayIcon = QIcon("icon.png");
+  message.icon = "tray-test-missing-icon";
   ASSERT_TRUE(notification.show(13, message));
   ASSERT_TRUE(waitFor(delivered));
+  const QImage fallback(handler.arguments.at(2).toUrl().toLocalFile());
+  ASSERT_FALSE(fallback.isNull());
+  EXPECT_EQ(fallback.convertToFormat(QImage::Format_ARGB32_Premultiplied), notification.trayIcon.pixmap(128, 128).toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied));
   EXPECT_EQ(handler.arguments.at(7).toInt(), -1);
   EXPECT_TRUE(handler.arguments.at(5).toStringList().isEmpty());
   click(3, "default");
+  message.icon = "icon.ico";
   ASSERT_TRUE(notification.show(14, message));
   notification.close(14);
   ASSERT_TRUE(waitFor([&handler]() {
     return handler.withdrawn.contains(4u);
   }));
+  EXPECT_TRUE(handler.receivedArtwork);
+  message.icon.clear();
   EXPECT_EQ(clicks.size(), 1);
   EXPECT_TRUE(handler.withdrawn.contains(1u));
   EXPECT_FALSE(handler.withdrawn.contains(2u));
@@ -200,6 +212,7 @@ TEST(LinuxNotificationTest, RoutesIndependentDefaultActionsOnAPrivateBus) {
   ASSERT_TRUE(notification.show(17, message));
   ASSERT_TRUE(notification.show(18, message));
   ASSERT_TRUE(waitFor(delivered));
+  EXPECT_TRUE(handler.arguments.at(2).toString().isEmpty());
   ASSERT_TRUE(server.unregisterService(service));
   ASSERT_TRUE(waitFor([&dismissed]() {
     return dismissed.size() == 3;
