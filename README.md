@@ -255,8 +255,9 @@ Callbacks only work while the application is running.
 in notification history. `TRAY_NOTIFICATION_PERSISTENT` requests that the banner stay visible
 until dismissed. User settings control visibility, grouping, history and the number of banners on screen.
 
-* **Linux** uses the freedesktop notification service through Qt DBus. Clickable messages include
-  the default action. A persistent message requests a zero expiration timeout. Support varies by daemon.
+* **Linux** uses the freedesktop notification service through Qt DBus. If the service reports
+  no action support, clickable messages fall back to the **Notifications** submenu. Other messages
+  still use native delivery. A persistent message requests a zero expiration timeout.
 * **Windows** uses WinRT toast notifications with a separate tag per delivery. Persistent messages
   use the reminder scenario with a Dismiss button. Register an AppUserModelID for the desktop app
   and set the process AppUserModelID or supply the registered ID as the third argument to
@@ -270,7 +271,9 @@ until dismissed. User settings control visibility, grouping, history and the num
 
 If the native backend is unavailable or rejects delivery, tray uses Qt's regular balloon and adds
 independent entries to a **Notifications** submenu. Qt does not identify the clicked balloon.
-Once this fallback is active, clicking a balloon opens the list so the user can choose a message.
+On Linux builds with Qt DBus, open the list from the tray menu. Qt can report clicks on unrelated
+notifications, so a balloon click cannot open the list there. On other builds, clicking a fallback
+balloon opens the list.
 Selecting an entry removes it and invokes its callback if provided. Qt controls balloon expiry
 and cannot withdraw individual balloons.
 
@@ -280,8 +283,8 @@ The fields on `struct tray` still describe one message. A new `tray_update()` re
 and clearing `notification_text` cancels it. Neither operation affects independent handles.
 On Linux with Qt DBus, legacy messages with a callback use the notification service so clicks can
 be matched to the correct message. KDE Plasma also uses this path for custom icons. If the service
-rejects a clickable message, select it from the **Notifications** submenu. Other legacy messages
-continue to use Qt's regular tray API.
+rejects a clickable message or lacks action support, select it from the **Notifications** submenu.
+Other legacy messages continue to use Qt's regular tray API.
 
 ## 📚 API
 

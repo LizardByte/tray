@@ -56,7 +56,9 @@ namespace tray_qt {
       std::shared_ptr<QTemporaryFile> image;
     };
 
-    void sendNotification(quint64 token, const QVariantList &arguments, const Delivery &delivery);
+    bool discardIfStale(quint64 token, quint64 epoch, const QString &owner);
+    void queryCapabilities(quint64 token, const Message &message, const QString &owner);
+    void sendNotification(quint64 token, const Message &message, const Delivery &delivery, bool markup);
     void withdraw(const Delivery &delivery);
     void complete(uint id, bool clicked);
     QDBusConnection bus;

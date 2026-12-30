@@ -7,6 +7,8 @@
   #include <utility>
 
   // qt includes
+  #include <QAction>
+  #include <QApplication>
   #include <QCoreApplication>
   #include <QDBusError>
   #include <QDBusMessage>
@@ -18,6 +20,7 @@
   #include <QEventLoop>
   #include <QFileInfo>
   #include <QImage>
+  #include <QMenu>
   #include <QPixmap>
   #include <QProcess>
   #include <QStandardPaths>
@@ -85,6 +88,9 @@ namespace {
 
   class NotificationServer final: public QDBusVirtualObject {
   public:
+    QStringList capabilities {"body", "body-markup", "actions"};
+    bool delayCapabilities = false;
+    bool rejectCapabilities = false;
     bool reject = false;
     bool rejectLegacy = false;
     uint independent = 0;
@@ -107,9 +113,22 @@ namespace {
     }
 
     bool handleMessage(const QDBusMessage &message, const QDBusConnection &connection) override {
-      if (message.member() == "ActivateIndependent") {
+      if (message.member() == "GetCapabilities") {
+        if (rejectCapabilities) {
+          return connection.send(message.createErrorReply(QDBusError::UnknownMethod, "No capability query"));
+        }
+        const auto reply = message.createReply(QVariant::fromValue(capabilities));
+        if (delayCapabilities) {
+          message.setDelayedReply(true);
+          pendingReplies.append(reply);
+          return true;
+        }
+        return connection.send(reply);
+      }
+      if (message.member() == "ActivateIndependent" || message.member() == "ActivateUnrelated") {
         auto signal = QDBusMessage::createSignal(path, service, "ActionInvoked");
-        EXPECT_TRUE(connection.send(signal << independent << QStringLiteral("default")));
+        const auto target = message.member() == "ActivateIndependent" ? independent : independent + 42u;
+        EXPECT_TRUE(connection.send(signal << target << QStringLiteral("default")));
         return connection.send(message.createReply());
       }
       if (message.member() == "CountPending") {
@@ -163,6 +182,69 @@ namespace {
     return ready();
   }
 }  // namespace
+
+/** @brief A daemon can accept Notify while silently ignoring actions or displaying literal markup. */
+TEST(LinuxNotificationTest, RespectsServiceCapabilities) {
+  PrivateBus session;
+  if (!session.start()) {
+    GTEST_SKIP() << "dbus-daemon is required for an isolated notification service";
+  }
+  ASSERT_FALSE(session.address.isEmpty());
+  auto server = QDBusConnection::connectToBus(session.address, "tray-test-server");
+  const auto client = QDBusConnection::connectToBus(session.address, "tray-test-client");
+  NotificationServer handler;
+  handler.capabilities = QStringList {"body"};
+  ASSERT_TRUE(server.registerVirtualObject(path, &handler));
+  ASSERT_TRUE(server.registerService(service));
+
+  auto backend = std::make_unique<tray_qt::Notification>(client);
+  const auto settled = [native = backend.get()]() {
+    return native->findChild<QDBusPendingCallWatcher *>() == nullptr;
+  };
+  tray_qt::NotificationCenter center(std::move(backend));
+  tray_notification message {"Status", "Rock & Roll <demo>", nullptr, TRAY_NOTIFICATION_DEFAULT, nullptr, nullptr};
+  const auto status = center.post(message);
+  ASSERT_TRUE(waitFor(settled));
+  ASSERT_EQ(center.nativeStatus(status), 1);
+  EXPECT_EQ(handler.arguments.at(4).toString(), "Rock & Roll <demo>");
+
+  tray_notification_id activated = 0;
+  message.cb = [](tray_notification_id id, void *context) {
+    *static_cast<tray_notification_id *>(context) = id;
+  };
+  message.context = &activated;
+  const auto clickable = center.post(message);
+  ASSERT_TRUE(waitFor(settled));
+  QCoreApplication::sendPostedEvents(&center, QEvent::MetaCall);
+  EXPECT_EQ(handler.id, 1u);
+  EXPECT_EQ(center.nativeStatus(clickable), -1);
+  ASSERT_EQ(center.fallbackMessages().size(), 1);
+  center.finish(center.fallbackMessages().firstKey(), true);
+  EXPECT_EQ(activated, clickable);
+  EXPECT_FALSE(center.close(clickable));
+
+  // A cancelled request must not post a balloon when its capability reply arrives.
+  handler.delayCapabilities = true;
+  const auto cancelled = center.post(message);
+  ASSERT_TRUE(waitFor([&handler]() {
+    return !handler.pendingReplies.isEmpty();
+  }));
+  ASSERT_TRUE(center.close(cancelled));
+  handler.releasePending(server);
+  ASSERT_TRUE(waitFor(settled));
+  EXPECT_TRUE(center.fallbackMessages().isEmpty());
+  EXPECT_EQ(handler.id, 1u);
+
+  // Keep best-effort native delivery for services that cannot report their capabilities.
+  handler.delayCapabilities = false;
+  handler.rejectCapabilities = true;
+  const auto unknown = center.post(message);
+  ASSERT_TRUE(waitFor(settled));
+  ASSERT_EQ(center.nativeStatus(unknown), 1);
+  EXPECT_EQ(handler.arguments.at(4).toString(), "Rock &amp; Roll &lt;demo&gt;");
+  EXPECT_EQ(handler.arguments.at(5).toStringList().value(0), "default");
+  center.shutdown();
+}
 
 TEST(LinuxNotificationTest, RoutesIndependentDefaultActionsOnAPrivateBus) {
   PrivateBus session;
@@ -290,6 +372,7 @@ TEST(LinuxNotificationTest, RoutesIndependentDefaultActionsOnAPrivateBus) {
   // The replacement accepts a post before Qt dispatches the old owner's departure.
   auto replacement = QDBusConnection::connectToBus(address, "tray-test-replacement");
   NotificationServer next;
+  next.capabilities.removeOne("body-markup");
   ASSERT_TRUE(replacement.registerVirtualObject(path, &next));
   ASSERT_TRUE(server.unregisterService(service));
   ASSERT_TRUE(replacement.registerService(service));
@@ -302,6 +385,7 @@ TEST(LinuxNotificationTest, RoutesIndependentDefaultActionsOnAPrivateBus) {
   EXPECT_TRUE(dismissed.contains(18));
   ASSERT_TRUE(waitFor(delivered));
   ASSERT_TRUE(notification.delivered(19));
+  EXPECT_EQ(next.arguments.at(4).toString(), "One & two");
   auto action = QDBusMessage::createSignal(path, service, "ActionInvoked");
   ASSERT_TRUE(replacement.send(action << next.id << QStringLiteral("default")));
   EXPECT_TRUE(waitFor([&clicks]() {
@@ -338,13 +422,28 @@ namespace {
     ASSERT_TRUE(waitFor([id]() {
       return tray_notification_native_status(id) == 1 && tray_notification_native_status(0) != 0;
     }));
-    EXPECT_EQ(tray_notification_native_status(0), qEnvironmentVariable("XDG_CURRENT_DESKTOP") == "KDE" ? -1 : 1);
+    const bool legacyFallback = qEnvironmentVariable("XDG_CURRENT_DESKTOP") == "KDE";
+    EXPECT_EQ(tray_notification_native_status(0), legacyFallback ? -1 : 1);
+    request("ActivateUnrelated");
     request("ActivateIndependent");
     EXPECT_TRUE(waitFor([&clicks]() {
       return clicks == 1;
     }));
     QCoreApplication::processEvents();
     EXPECT_EQ(legacyClicks, 0);
+    EXPECT_EQ(QApplication::activePopupWidget(), nullptr);
+    if (legacyFallback) {
+      // The fallback is still selectable explicitly from the tray menu.
+      for (auto *widget : QApplication::topLevelWidgets()) {
+        auto *submenu = qobject_cast<QMenu *>(widget);
+        if (submenu && submenu->title() == "Notifications") {
+          ASSERT_EQ(submenu->actions().size(), 1);
+          submenu->actions().first()->trigger();
+          break;
+        }
+      }
+      EXPECT_EQ(legacyClicks, 1);
+    }
 
     message.title = "Pending";
     const auto first = tray_notify(&message);

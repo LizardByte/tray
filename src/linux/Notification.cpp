@@ -84,22 +84,17 @@ namespace tray_qt {
         file.setFile(image->fileName());
       }
     }
-    const auto icon = file.isFile() ? QUrl::fromLocalFile(file.absoluteFilePath()).toString(QUrl::FullyEncoded) : message.icon;
-    QStringList actions;
-    if (message.clickable) {
-      actions << defaultAction << tr("Open");
+    auto content = message;
+    if (file.isFile()) {
+      content.icon = QUrl::fromLocalFile(file.absoluteFilePath()).toString(QUrl::FullyEncoded);
     }
-    // Zero requests no expiration. The desktop chooses the duration for -1.
-    const int requestedTimeout = message.persistent ? 0 : -1;
-    const int timeout = message.legacy ? 10000 : requestedTimeout;
-    const QVariantList arguments {QGuiApplication::applicationDisplayName(), 0u, icon, message.title, message.text.toHtmlEscaped(), actions, notificationHints(), timeout};
     deliveries.insert(token, Delivery {0, message.clickable, {}, std::move(image)});
 
     // Qt can omit the sender on method replies. Resolve the destination before
     // posting so both Notify and CloseNotification go to the same daemon.
     auto lookup = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.DBus"), QStringLiteral("/org/freedesktop/DBus"), QStringLiteral("org.freedesktop.DBus"), QStringLiteral("GetNameOwner"));
     auto *watcher = new QDBusPendingCallWatcher(bus.asyncCall(lookup << service), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, token, arguments, epoch = generation](QDBusPendingCallWatcher *reply) {
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, token, content, epoch = generation](QDBusPendingCallWatcher *reply) {
       reply->deleteLater();
       auto it = deliveries.find(token);
       if (it == deliveries.end()) {
@@ -108,29 +103,64 @@ namespace tray_qt {
       // An unowned service can still be activated by calling its well-known name.
       const QDBusPendingReply<QString> result = *reply;
       const auto owner = result.isValid() ? result.value() : QString();
-      if (epoch != generation && (owner.isEmpty() || owner != currentOwner)) {
-        deliveries.erase(it);
-        emit events->finished(token, false);
+      if (discardIfStale(token, epoch, owner)) {
         return;
       }
       it->owner = owner;
-      sendNotification(token, arguments, it.value());
+      queryCapabilities(token, content, owner);
     });
     return true;
   }
 
-  void Notification::sendNotification(quint64 token, const QVariantList &arguments, const Delivery &delivery) {
+  bool Notification::discardIfStale(quint64 token, quint64 epoch, const QString &owner) {
+    if (epoch == generation || (!owner.isEmpty() && owner == currentOwner)) {
+      return false;
+    }
+    if (deliveries.remove(token)) {
+      emit events->finished(token, false);
+    }
+    return true;
+  }
+
+  void Notification::queryCapabilities(quint64 token, const Message &message, const QString &owner) {
+    const auto query = QDBusMessage::createMethodCall(owner.isEmpty() ? service : owner, path, service, QStringLiteral("GetCapabilities"));
+    auto *watcher = new QDBusPendingCallWatcher(bus.asyncCall(query), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, token, message, epoch = generation](QDBusPendingCallWatcher *reply) {
+      reply->deleteLater();
+      auto it = deliveries.find(token);
+      if (it == deliveries.end() || discardIfStale(token, epoch, it->owner)) {
+        return;
+      }
+      // Some servers accept Notify but silently ignore actions. Keep those callbacks in the tray menu.
+      const QDBusPendingReply<QStringList> result = *reply;
+      if (result.isValid() && message.clickable && !result.value().contains(QStringLiteral("actions"))) {
+        deliveries.erase(it);
+        emit events->failed(token);
+        return;
+      }
+      // Preserve best-effort delivery if the server cannot answer GetCapabilities.
+      const bool markup = result.isError() || result.value().contains(QStringLiteral("body-markup"));
+      sendNotification(token, message, it.value(), markup);
+    });
+  }
+
+  void Notification::sendNotification(quint64 token, const Message &message, const Delivery &delivery, bool markup) {
+    QStringList actions;
+    if (message.clickable) {
+      actions << defaultAction << tr("Open");
+    }
+    // Zero requests no expiration. The desktop chooses the duration for -1.
+    const int requestedTimeout = message.persistent ? 0 : -1;
+    const int timeout = message.legacy ? 10000 : requestedTimeout;
     const auto &destination = delivery.owner.isEmpty() ? service : delivery.owner;
     auto request = QDBusMessage::createMethodCall(destination, path, service, QStringLiteral("Notify"));
-    request.setArguments(arguments);
+    request << QGuiApplication::applicationDisplayName() << 0u << message.icon << message.title
+            << (markup ? message.text.toHtmlEscaped() : message.text) << actions << notificationHints() << timeout;
     auto *watcher = new QDBusPendingCallWatcher(bus.asyncCall(request), this);
     // Keep artwork alive even if the caller cancels before the daemon reads it.
     connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, token, epoch = generation, delivery](QDBusPendingCallWatcher *reply) {
       reply->deleteLater();
-      if (epoch != generation && (delivery.owner.isEmpty() || delivery.owner != currentOwner)) {
-        if (deliveries.remove(token)) {
-          emit events->finished(token, false);
-        }
+      if (discardIfStale(token, epoch, delivery.owner)) {
         return;
       }
       const QDBusPendingReply<uint> result = *reply;

@@ -147,7 +147,10 @@ int QtTrayMenu::init(struct tray *tray, const bool notification, [[maybe_unused]
   trayIcon->setToolTip(QString::fromUtf8(tray->tooltip));
 
   connect(trayIcon.get(), &QSystemTrayIcon::activated, this, &QtTrayMenu::onTrayActivated);
+  // Qt's D-Bus tray also emits this signal for unrelated notifications.
+#ifndef TRAY_HAS_DBUS
   connect(trayIcon.get(), &QSystemTrayIcon::messageClicked, this, &QtTrayMenu::onMessageClicked);
+#endif
   if (!center) {
     center = std::make_unique<tray_qt::NotificationCenter>(tray_qt::createNotificationBackend());
     connect(center.get(), &tray_qt::NotificationCenter::showFallback, this, &QtTrayMenu::showFallback);
@@ -289,8 +292,7 @@ void QtTrayMenu::createNotification() {
     trayStruct->notification_cb != nullptr,
     true,
   };
-  // Qt's D-Bus tray can emit messageClicked for another delivery. Route all
-  // actions by ID. Plasma also needs direct delivery for custom artwork.
+  // Route Linux actions by ID. Plasma also needs direct delivery for custom artwork.
   bool native = false;
 #ifdef TRAY_HAS_DBUS
   native = message.clickable || (!message.icon.isEmpty() && qEnvironmentVariable("XDG_CURRENT_DESKTOP").split(':').contains("KDE", Qt::CaseInsensitive));
@@ -404,8 +406,7 @@ void QtTrayMenu::showFallback(const tray_qt::Message &message) {
     useFallbackMenu = true;
   }
 #ifdef TRAY_HAS_DBUS
-  // A rejected legacy action must also be selected explicitly. A subsequent
-  // native notification can trigger the same unscoped Qt signal.
+  // Legacy actions also need a menu entry when the daemon cannot handle clicks.
   if (message.clickable) {
     useFallbackMenu = true;
   }
