@@ -23,6 +23,10 @@
   // qt includes
   #include <QIcon>
   #include <QImage>
+  #ifdef TRAY_HAS_DBUS
+    #include <QGuiApplication>
+    #include <QScreen>
+  #endif
 #endif
 
 // local includes
@@ -79,6 +83,18 @@ namespace {
       }
     }
     return matching > 512;
+  }
+#endif
+
+#if defined(TRAY_TEST_NATIVE_NOTIFICATIONS) && defined(TRAY_HAS_DBUS)
+  // Compare the banner area on the CI desktop, excluding the panel and clock.
+  QImage plasmaBannerArea() {
+    auto *screen = QGuiApplication::primaryScreen();
+    if (!screen || !lizardbyte::common::is_github_actions()) {
+      return {};
+    }
+    const auto size = screen->size();
+    return screen->grabWindow(0, size.width() / 2, size.height() / 2, size.width() / 2, size.height() * 2 / 5).toImage();
   }
 #endif
 
@@ -494,20 +510,36 @@ TEST_F(TrayTest, NativeNotificationScreenshots) {
   // A desktop's default timeout can expire during screenshot capture. The
   // independent notification test checks default delivery without that delay.
   message.lifetime = TRAY_NOTIFICATION_PERSISTENT;
+  const auto background = plasmaBannerArea();
   #endif
-  const auto captureNative = [this, &message](tray_notification_id id, const std::string &name) {
+  const auto captureNative = [&](tray_notification_id id, const std::string &name) {
     ASSERT_TRUE(verifyNotificationDelivery(id));
     WaitForNotificationReady();
   #ifdef __APPLE__
     // Provisional notifications appear only in Notification Center on the macOS runner.
     ASSERT_TRUE(openTestNotificationCenter());
   #endif
-    EXPECT_TRUE(captureNotification(name, message.icon)) << name;
+    bool captured = captureNotification(name, message.icon);
   #ifdef __APPLE__
     closeTestNotificationCenter();
   #endif
     tray_loop(0);
-    EXPECT_EQ(tray_notification_native_status(id), 1);
+    ASSERT_EQ(tray_notification_native_status(id), 1);
+  #ifdef TRAY_HAS_DBUS
+    // Plasma can acknowledge a live notification without displaying a banner.
+    // Refresh once only when the desktop is unchanged, never for incorrect artwork.
+    if (!background.isNull() && plasmaBannerArea() == background) {
+      RecordProperty(name + "_refresh", 1);
+      ASSERT_EQ(tray_notification_update(id, &message), 0);
+      ASSERT_TRUE(verifyNotificationDelivery(id));
+      WaitForNotificationReady();
+      captured = captureNotification(name, message.icon);
+      tray_loop(0);
+      ASSERT_EQ(tray_notification_native_status(id), 1);
+      EXPECT_FALSE(plasmaBannerArea() == background) << name;
+    }
+  #endif
+    EXPECT_TRUE(captured) << name;
   };
 
   const auto id = tray_notify(&message);
