@@ -328,6 +328,26 @@ protected:
     return captureScreenshot(name);
   }
 
+#ifdef TRAY_TEST_NATIVE_NOTIFICATIONS
+  /** @brief Capture the platform notification and process any dismissal during the screenshot. */
+  bool captureNativeArtwork(const std::string &name, const char *icon) const {
+    WaitForNotificationReady();
+  #ifdef __APPLE__
+    // Provisional notifications appear only in Notification Center on the macOS runner.
+    if (!openTestNotificationCenter()) {
+      ADD_FAILURE() << "Unable to open Notification Center";
+      return false;
+    }
+  #endif
+    const bool captured = captureNotification(name, icon);
+  #ifdef __APPLE__
+    closeTestNotificationCenter();
+  #endif
+    tray_loop(0);
+    return captured;
+  }
+#endif
+
   void WaitForNotificationReady() const {
     WaitForTrayReady();
 #if defined(_WIN32) || defined(__APPLE__)
@@ -514,16 +534,7 @@ TEST_F(TrayTest, NativeNotificationScreenshots) {
   #endif
   const auto captureNative = [&](tray_notification_id id, const std::string &name) {
     ASSERT_TRUE(verifyNotificationDelivery(id));
-    WaitForNotificationReady();
-  #ifdef __APPLE__
-    // Provisional notifications appear only in Notification Center on the macOS runner.
-    ASSERT_TRUE(openTestNotificationCenter());
-  #endif
-    bool captured = captureNotification(name, message.icon);
-  #ifdef __APPLE__
-    closeTestNotificationCenter();
-  #endif
-    tray_loop(0);
+    bool captured = captureNativeArtwork(name, message.icon);
     ASSERT_EQ(tray_notification_native_status(id), 1);
   #ifdef TRAY_HAS_DBUS
     // Plasma can acknowledge a live notification without displaying a banner.
@@ -532,14 +543,12 @@ TEST_F(TrayTest, NativeNotificationScreenshots) {
       RecordProperty(name + "_refresh", 1);
       ASSERT_EQ(tray_notification_update(id, &message), 0);
       ASSERT_TRUE(verifyNotificationDelivery(id));
-      WaitForNotificationReady();
-      captured = captureNotification(name, message.icon);
-      tray_loop(0);
+      captured = captureNativeArtwork(name, message.icon);
       ASSERT_EQ(tray_notification_native_status(id), 1);
       EXPECT_FALSE(plasmaBannerArea() == background) << name;
     }
   #endif
-    EXPECT_TRUE(captured) << name;
+    ASSERT_TRUE(captured) << name;
   };
 
   const auto id = tray_notify(&message);
