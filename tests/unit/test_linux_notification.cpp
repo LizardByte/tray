@@ -2,12 +2,8 @@
   // test includes
   #include "tests/conftest.cpp"
 
-  // standard includes
-  #include <array>
-  #include <memory>
-  #include <string>
-
   // qt includes
+  #include <QCoreApplication>
   #include <QDBusError>
   #include <QDBusMessage>
   #include <QDBusPendingCallWatcher>
@@ -15,7 +11,6 @@
   #include <QElapsedTimer>
   #include <QEventLoop>
   #include <QFileInfo>
-  #include <QGuiApplication>
   #include <QImage>
   #include <QPixmap>
   #include <QProcess>
@@ -24,7 +19,6 @@
 
   // local includes
   #include "src/linux/Notification.h"
-  #include "src/tray_qt.h"
 
 namespace {
   const auto service = QStringLiteral("org.freedesktop.Notifications");
@@ -90,15 +84,6 @@ TEST(LinuxNotificationTest, RoutesIndependentDefaultActionsOnAPrivateBus) {
     GTEST_SKIP() << "dbus-daemon is required for an isolated notification service";
   }
 
-  int argc = 1;
-  std::string name = "tray-test";
-  std::array<char *, 2> argv {name.data(), nullptr};
-  std::unique_ptr<QGuiApplication> app;
-  if (!QCoreApplication::instance()) {
-    // Qt caches icon theme settings from the first GUI application in the process.
-    tray_qt::configure_platform();
-    app = std::make_unique<QGuiApplication>(argc, argv.data());
-  }
   PrivateBus session;
   session.daemon.start(executable, {"--session", "--nofork", "--print-address=1"});
   ASSERT_TRUE(session.daemon.waitForReadyRead(2000));

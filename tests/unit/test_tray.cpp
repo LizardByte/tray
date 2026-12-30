@@ -6,6 +6,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstdlib>
 #include <new>
 #include <ostream>
 #include <string>
@@ -21,6 +22,7 @@
 #ifdef TRAY_TEST_NATIVE_NOTIFICATIONS
   // qt includes
   #include <QIcon>
+  #include <QImage>
 #endif
 
 // local includes
@@ -62,6 +64,23 @@ namespace {
   void PrintTo(const TrayIconParam &param, std::ostream *os) {
     *os << param.name;
   }
+
+#if defined(TRAY_TEST_NATIVE_NOTIFICATIONS) && !defined(__APPLE__)
+  bool showsNotificationArtwork(const QImage &screenshot, const QColor &expected) {
+    // Each fixture has a solid background. Require more pixels than two 16x16
+    // icons so the system tray and Windows app header alone cannot pass.
+    int matching = 0;
+    for (int y = 0; y < screenshot.height(); ++y) {
+      for (int x = 0; x < screenshot.width(); ++x) {
+        const auto pixel = screenshot.pixelColor(x, y);
+        if (std::abs(pixel.red() - expected.red()) <= 5 && std::abs(pixel.green() - expected.green()) <= 5 && std::abs(pixel.blue() - expected.blue()) <= 5) {
+          ++matching;
+        }
+      }
+    }
+    return matching > 512;
+  }
+#endif
 
   void verifyPlasmaNotification() {
 #if defined(TRAY_TEST_NATIVE_NOTIFICATIONS) && defined(TRAY_HAS_DBUS)
@@ -271,6 +290,28 @@ protected:
     }
   }
 
+  bool captureNotification(const std::string &name, [[maybe_unused]] const char *icon) const {
+#if defined(TRAY_TEST_NATIVE_NOTIFICATIONS) && !defined(__APPLE__)
+    if (lizardbyte::common::is_github_actions() && std::filesystem::path(icon).has_extension()) {
+      const auto artwork = QIcon(icon).pixmap(32, 32).toImage();
+      if (artwork.isNull()) {
+        return false;
+      }
+      const auto expected = artwork.pixelColor(artwork.width() / 4, artwork.height() / 4);
+      const auto file = QString::fromUtf8((screenshotsRoot() / (name + ".png")).u8string().c_str());
+      // A daemon can acknowledge a notification before the banner is visible.
+      for (int attempt = 0; attempt < 3; ++attempt) {
+        if (captureScreenshot(name) && showsNotificationArtwork(QImage(file), expected)) {
+          return true;
+        }
+        WaitForTrayReady();
+      }
+      return false;
+    }
+#endif
+    return captureScreenshot(name);
+  }
+
   void WaitForNotificationReady() const {
     WaitForTrayReady();
 #if defined(_WIN32) || defined(__APPLE__)
@@ -429,7 +470,7 @@ TEST_P(TrayNotificationIconTest, TestNotificationDisplay) {
 
   WaitForNotificationReady();
   verifyPlasmaNotification();
-  EXPECT_TRUE(captureScreenshot(std::string("tray_notification_") + iconParam.name + "_icon"));
+  EXPECT_TRUE(captureNotification(std::string("tray_notification_") + iconParam.name + "_icon", iconParam.icon));
 
   // Clear notification
   testTray.notification_title = nullptr;
@@ -448,14 +489,15 @@ TEST_F(TrayTest, NativeNotificationScreenshots) {
   ASSERT_TRUE(trayRunning);
   WaitForTrayReady();
 
-  const auto captureNative = [this](tray_notification_id id, const std::string &name) {
+  tray_notification message {"Stream started", "PNG file", TRAY_ICON_PNG, TRAY_NOTIFICATION_DEFAULT, nullptr, nullptr};
+  const auto captureNative = [this, &message](tray_notification_id id, const std::string &name) {
     ASSERT_TRUE(verifyNotificationDelivery(id));
     WaitForNotificationReady();
   #ifdef __APPLE__
     // Provisional notifications appear only in Notification Center on the macOS runner.
     ASSERT_TRUE(openTestNotificationCenter());
   #endif
-    EXPECT_TRUE(captureScreenshot(name));
+    EXPECT_TRUE(captureNotification(name, message.icon)) << name;
   #ifdef __APPLE__
     closeTestNotificationCenter();
   #endif
@@ -463,7 +505,6 @@ TEST_F(TrayTest, NativeNotificationScreenshots) {
     EXPECT_EQ(tray_notification_native_status(id), 1);
   };
 
-  tray_notification message {"Stream started", "PNG file", TRAY_ICON_PNG, TRAY_NOTIFICATION_DEFAULT, nullptr, nullptr};
   const auto id = tray_notify(&message);
   ASSERT_NO_FATAL_FAILURE(captureNative(id, "tray_notification_native_png_icon"));
 

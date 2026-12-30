@@ -53,13 +53,18 @@ target_link_libraries(${PROJECT_NAME}
         tray::tray
         lizardbyte::test_support
         gtest
-        gtest_main  # if we use this we don't need our own main function
 )
 target_compile_definitions(${PROJECT_NAME} PRIVATE TRAY_ENABLE_TEST_HOOKS)
 target_compile_definitions(${PROJECT_NAME} PUBLIC ${TEST_DEFINITIONS})
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET Qt${TRAY_QT_VERSION}::DBus)
-    target_link_libraries(${PROJECT_NAME} Qt${TRAY_QT_VERSION}::DBus)
-    target_compile_definitions(${PROJECT_NAME} PRIVATE TRAY_HAS_DBUS)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_sources(${PROJECT_NAME} PRIVATE linux_main.cpp)
+    target_link_libraries(${PROJECT_NAME} Qt${TRAY_QT_VERSION}::Widgets)
+    if(TARGET Qt${TRAY_QT_VERSION}::DBus)
+        target_link_libraries(${PROJECT_NAME} Qt${TRAY_QT_VERSION}::DBus)
+        target_compile_definitions(${PROJECT_NAME} PRIVATE TRAY_HAS_DBUS)
+    endif()
+else()
+    target_link_libraries(${PROJECT_NAME} gtest_main)
 endif()
 if(TRAY_TEST_NATIVE_NOTIFICATIONS)
     target_compile_definitions(${PROJECT_NAME} PRIVATE TRAY_TEST_NATIVE_NOTIFICATIONS)
