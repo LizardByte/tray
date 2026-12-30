@@ -171,6 +171,29 @@ namespace {
     }
   };
 
+  /** @brief Two daemons sharing a private bus, with no initial owner of the notification service. */
+  class NotificationHandoverTest: public ::testing::Test {
+  protected:
+    void SetUp() override {
+      if (!session.start()) {
+        GTEST_SKIP() << "dbus-daemon is required for an isolated notification service";
+      }
+      ASSERT_FALSE(session.address.isEmpty());
+      server = QDBusConnection::connectToBus(session.address, "tray-test-server");
+      replacement = QDBusConnection::connectToBus(session.address, "tray-test-replacement");
+      client = QDBusConnection::connectToBus(session.address, "tray-test-client");
+      ASSERT_TRUE(server.registerVirtualObject(path, &original));
+      ASSERT_TRUE(replacement.registerVirtualObject(path, &next));
+    }
+
+    PrivateBus session;
+    QDBusConnection server {QString()};
+    QDBusConnection replacement {QString()};
+    QDBusConnection client {QString()};
+    NotificationServer original;
+    NotificationServer next;
+  };
+
   template<typename Predicate>
   bool waitFor(Predicate ready, int timeout = 2000) {
     QElapsedTimer elapsed;
@@ -247,20 +270,7 @@ TEST(LinuxNotificationTest, RespectsServiceCapabilities) {
 }
 
 /** @brief Closing a notification from an on-demand daemon must not dismiss a reused ID on its replacement. */
-TEST(LinuxNotificationTest, ClosesOnDemandNotificationOnOriginalOwner) {
-  PrivateBus session;
-  if (!session.start()) {
-    GTEST_SKIP() << "dbus-daemon is required for an isolated notification service";
-  }
-  ASSERT_FALSE(session.address.isEmpty());
-  auto server = QDBusConnection::connectToBus(session.address, "tray-test-server");
-  auto replacement = QDBusConnection::connectToBus(session.address, "tray-test-replacement");
-  const auto client = QDBusConnection::connectToBus(session.address, "tray-test-client");
-  NotificationServer original;
-  NotificationServer next;
-  ASSERT_TRUE(server.registerVirtualObject(path, &original));
-  ASSERT_TRUE(replacement.registerVirtualObject(path, &next));
-
+TEST_F(NotificationHandoverTest, ClosesOnDemandNotificationOnOriginalOwner) {
   tray_qt::Notification notification(client);
   ASSERT_TRUE(notification.show(11, {"Pairing", "Click", {}, true, true}));
 
@@ -281,7 +291,7 @@ TEST(LinuxNotificationTest, ClosesOnDemandNotificationOnOriginalOwner) {
   unrelated << QStringLiteral("Other app") << 0u << QString() << QStringLiteral("Unrelated") << QStringLiteral("Status") << QStringList() << QVariantMap() << -1;
   ASSERT_TRUE(client.send(unrelated));
   notification.close(11);
-  ASSERT_TRUE(waitFor([&original, &next]() {
+  ASSERT_TRUE(waitFor([this]() {
     return next.id == 1 && (!original.withdrawn.isEmpty() || !next.withdrawn.isEmpty());
   }));
   EXPECT_EQ(original.withdrawn, QList<uint> {1u});
@@ -289,19 +299,7 @@ TEST(LinuxNotificationTest, ClosesOnDemandNotificationOnOriginalOwner) {
 }
 
 /** @brief Keep unsent actions available without replaying submitted or cancelled messages. */
-TEST(LinuxNotificationTest, FallsBackOnlyForUnsentMessagesOnServiceRestart) {
-  PrivateBus session;
-  if (!session.start()) {
-    GTEST_SKIP() << "dbus-daemon is required for an isolated notification service";
-  }
-  ASSERT_FALSE(session.address.isEmpty());
-  auto server = QDBusConnection::connectToBus(session.address, "tray-test-server");
-  auto replacement = QDBusConnection::connectToBus(session.address, "tray-test-replacement");
-  const auto client = QDBusConnection::connectToBus(session.address, "tray-test-client");
-  NotificationServer original;
-  NotificationServer next;
-  ASSERT_TRUE(server.registerVirtualObject(path, &original));
-  ASSERT_TRUE(replacement.registerVirtualObject(path, &next));
+TEST_F(NotificationHandoverTest, FallsBackOnlyForUnsentMessagesOnServiceRestart) {
   ASSERT_TRUE(server.registerService(service));
 
   auto backend = std::make_unique<tray_qt::Notification>(client);
@@ -317,14 +315,14 @@ TEST(LinuxNotificationTest, FallsBackOnlyForUnsentMessagesOnServiceRestart) {
 
   // Hold one Notify reply, then two GetCapabilities replies from the same owner.
   const auto submitted = center.post(message);
-  ASSERT_TRUE(waitFor([&original]() {
+  ASSERT_TRUE(waitFor([this]() {
     return original.pending.size() == 1;
   }));
   original.delayCapabilities = true;
   message.title = "Pairing";
   const auto waiting = center.post(message);
   const auto cancelled = center.post(message);
-  ASSERT_TRUE(waitFor([&original]() {
+  ASSERT_TRUE(waitFor([this]() {
     return original.pendingReplies.size() == 3;
   }));
   ASSERT_TRUE(center.close(cancelled));
