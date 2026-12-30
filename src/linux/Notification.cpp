@@ -58,7 +58,7 @@ namespace tray_qt {
       ++generation;
       // An outstanding lookup may already refer to the replacement daemon.
       for (auto it = deliveries.begin(); it != deliveries.end();) {
-        if (!it->id || (!it->owner.isEmpty() && it->owner != oldOwner)) {
+        if (!it->id || it->owner != oldOwner) {
           ++it;
           continue;
         }
@@ -136,9 +136,14 @@ namespace tray_qt {
       if (it == deliveries.end() || discardIfStale(token, epoch, it->owner, Stage::Preparing)) {
         return;
       }
-      // Some servers accept Notify but silently ignore actions. Keep those callbacks in the tray menu.
+      // GetCapabilities may have started a previously unowned service.
+      // Bind Notify and CloseNotification to the same unique bus name.
+      if (it->owner.isEmpty()) {
+        it->owner = currentOwner;
+      }
       const QDBusPendingReply<QStringList> result = *reply;
-      if (result.isValid() && message.clickable && !result.value().contains(QStringLiteral("actions"))) {
+      const bool lacksActions = result.isValid() && message.clickable && !result.value().contains(QStringLiteral("actions"));
+      if (it->owner.isEmpty() || lacksActions) {
         deliveries.erase(it);
         emit events->failed(token);
         return;
@@ -157,8 +162,7 @@ namespace tray_qt {
     // Zero requests no expiration. The desktop chooses the duration for -1.
     const int requestedTimeout = message.persistent ? 0 : -1;
     const int timeout = message.legacy ? 10000 : requestedTimeout;
-    const auto &destination = delivery.owner.isEmpty() ? service : delivery.owner;
-    auto request = QDBusMessage::createMethodCall(destination, path, service, QStringLiteral("Notify"));
+    auto request = QDBusMessage::createMethodCall(delivery.owner, path, service, QStringLiteral("Notify"));
     request << QGuiApplication::applicationDisplayName() << 0u << message.icon << message.title
             << (markup ? message.text.toHtmlEscaped() : message.text) << actions << notificationHints() << timeout;
     auto *watcher = new QDBusPendingCallWatcher(bus.asyncCall(request), this);
@@ -186,8 +190,7 @@ namespace tray_qt {
 
   void Notification::withdraw(const Delivery &delivery) {
     if (delivery.id != 0) {
-      const auto &destination = delivery.owner.isEmpty() ? service : delivery.owner;
-      auto request = QDBusMessage::createMethodCall(destination, path, service, QStringLiteral("CloseNotification"));
+      auto request = QDBusMessage::createMethodCall(delivery.owner, path, service, QStringLiteral("CloseNotification"));
       bus.call(request << delivery.id, QDBus::NoBlock);
     }
   }

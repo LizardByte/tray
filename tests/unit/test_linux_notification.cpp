@@ -246,6 +246,48 @@ TEST(LinuxNotificationTest, RespectsServiceCapabilities) {
   center.shutdown();
 }
 
+/** @brief Closing a notification from an on-demand daemon must not dismiss a reused ID on its replacement. */
+TEST(LinuxNotificationTest, ClosesOnDemandNotificationOnOriginalOwner) {
+  PrivateBus session;
+  if (!session.start()) {
+    GTEST_SKIP() << "dbus-daemon is required for an isolated notification service";
+  }
+  ASSERT_FALSE(session.address.isEmpty());
+  auto server = QDBusConnection::connectToBus(session.address, "tray-test-server");
+  auto replacement = QDBusConnection::connectToBus(session.address, "tray-test-replacement");
+  const auto client = QDBusConnection::connectToBus(session.address, "tray-test-client");
+  NotificationServer original;
+  NotificationServer next;
+  ASSERT_TRUE(server.registerVirtualObject(path, &original));
+  ASSERT_TRUE(replacement.registerVirtualObject(path, &next));
+
+  tray_qt::Notification notification(client);
+  ASSERT_TRUE(notification.show(11, {"Pairing", "Click", {}, true, true}));
+
+  // A blocking round trip orders the initial lookup before registration without pumping Qt.
+  auto lookup = QDBusMessage::createMethodCall("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetNameOwner");
+  const auto reply = client.call(lookup << service, QDBus::Block, 2000);
+  ASSERT_EQ(reply.errorName(), "org.freedesktop.DBus.Error.NameHasNoOwner");
+  ASSERT_TRUE(server.registerService(service));
+  ASSERT_TRUE(waitFor([&notification]() {
+    return notification.delivered(11);
+  }));
+  ASSERT_EQ(original.id, 1u);
+
+  // The new daemon reuses ID 1 before the tray processes the owner change.
+  ASSERT_TRUE(server.unregisterService(service));
+  ASSERT_TRUE(replacement.registerService(service));
+  auto unrelated = QDBusMessage::createMethodCall(service, path, service, "Notify");
+  unrelated << QStringLiteral("Other app") << 0u << QString() << QStringLiteral("Unrelated") << QStringLiteral("Status") << QStringList() << QVariantMap() << -1;
+  ASSERT_TRUE(client.send(unrelated));
+  notification.close(11);
+  ASSERT_TRUE(waitFor([&original, &next]() {
+    return next.id == 1 && (!original.withdrawn.isEmpty() || !next.withdrawn.isEmpty());
+  }));
+  EXPECT_EQ(original.withdrawn, QList<uint> {1u});
+  EXPECT_TRUE(next.withdrawn.isEmpty());
+}
+
 /** @brief Keep unsent actions available without replaying submitted or cancelled messages. */
 TEST(LinuxNotificationTest, FallsBackOnlyForUnsentMessagesOnServiceRestart) {
   PrivateBus session;
