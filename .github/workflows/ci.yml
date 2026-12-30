@@ -189,9 +189,15 @@ jobs:
       - name: Build
         run: ninja -C build
 
-      - name: Sign test app for Notification Center
+      - name: Check test app signature for Notification Center
         if: runner.os == 'macOS'
-        run: codesign --force --sign - build/tests/test_tray.app
+        working-directory: build/tests
+        run: |
+          # The Apple Silicon linker signs the executable, which may leave the bundle unsealed.
+          if ! codesign --verify --strict test_tray.app; then
+            codesign --force --sign - test_tray.app
+            codesign --verify --strict test_tray.app
+          fi
 
       - name: Init tray icon (Windows)
         if: runner.os == 'Windows'
@@ -221,7 +227,7 @@ jobs:
           done
 
       - name: Verify test app signature after capture
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && !cancelled() && (steps.test.outcome == 'success' || steps.test.outcome == 'failure')
         run: codesign --verify --strict --verbose=2 build/tests/test_tray.app
 
       - name: Upload screenshots

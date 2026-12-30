@@ -200,12 +200,14 @@ Inspect the themed screenshots visually. Simulated clicks test callback routing 
 Use an interactive desktop with a session bus and notification service on Linux. On Windows the
 test process registers a temporary AppUserModelID for the current user and removes it at teardown.
 On macOS, install `cliclick` and run the bundled test from the directory containing the app.
-This keeps the icon fixtures and test results outside the signed bundle. The test app requests
-provisional permission and opens Notification Center to capture the delivered notifications.
+This keeps the icon fixtures and test results outside the bundle. CI uses an ad hoc signature
+if the bundle doesn't already verify. No signing certificate is needed. After Qt starts, the
+native delivery tests register the app with Launch Services and request provisional permission.
+The screenshot test opens Notification Center to capture the delivered notifications.
 
 ```bash
 cd build/tests
-codesign --force --sign - test_tray.app
+codesign --verify --strict test_tray.app || codesign --force --sign - test_tray.app
 ./test_tray.app/Contents/MacOS/test_tray
 codesign --verify --strict test_tray.app
 ```

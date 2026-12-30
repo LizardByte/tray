@@ -14,6 +14,8 @@
 bool verifyNotificationDelivery(tray_notification_id id);
 
 #if defined(__APPLE__) && defined(TRAY_TEST_NATIVE_NOTIFICATIONS)
+/** @brief Register the initialized test app and require notification permission before posting. */
+void authorizeTestNotifications();
 /** @brief Open macOS Notification Center for a screenshot of provisional notifications. */
 bool openTestNotificationCenter();
 /** @brief Dismiss the macOS notification panel before the next test. */

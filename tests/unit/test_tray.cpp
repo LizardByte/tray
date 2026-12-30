@@ -524,6 +524,9 @@ TEST_F(TrayTest, NativeNotificationScreenshots) {
   trayRunning = tray_init(&testTray) == 0;
   ASSERT_TRUE(trayRunning);
   WaitForTrayReady();
+  #ifdef __APPLE__
+  ASSERT_NO_FATAL_FAILURE(authorizeTestNotifications());
+  #endif
 
   tray_notification message {"Stream started", "PNG file", TRAY_ICON_PNG, TRAY_NOTIFICATION_DEFAULT, nullptr, nullptr};
   #ifdef TRAY_HAS_DBUS

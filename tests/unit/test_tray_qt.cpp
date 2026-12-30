@@ -390,7 +390,10 @@ TEST_F(TrayQtCoverageTest, ResolveTrayIconFromIconPathArray) {
 
 /** @brief A tray update cannot replace an independent notification or redirect its click. */
 TEST_F(TrayQtCoverageTest, IndependentNotificationsSurviveTrayUpdates) {
-  InitTray();
+  ASSERT_NO_FATAL_FAILURE(InitTray());
+#if defined(__APPLE__) && defined(TRAY_TEST_NATIVE_NOTIFICATIONS)
+  ASSERT_NO_FATAL_FAILURE(authorizeTestNotifications());
+#endif
   std::vector<tray_notification_id> clicks;
   tray_notification message {
     "Pairing",
@@ -455,7 +458,10 @@ TEST_F(TrayQtCoverageTest, ShutdownCancelsQueuedPostsBeforeRestart) {
 
 /** @brief Outstanding handles are invalidated by shutdown, including after reinitialization. */
 TEST_F(TrayQtCoverageTest, NotificationHandlesDoNotOutliveTheTray) {
-  InitTray();
+  ASSERT_NO_FATAL_FAILURE(InitTray());
+#if defined(__APPLE__) && defined(TRAY_TEST_NATIVE_NOTIFICATIONS)
+  ASSERT_NO_FATAL_FAILURE(authorizeTestNotifications());
+#endif
   tray_notification message {nullptr, "Before restart", nullptr, TRAY_NOTIFICATION_DEFAULT, nullptr, nullptr};
   const auto id = tray_notify(&message);
   ASSERT_TRUE(verifyNotificationDelivery(id));
