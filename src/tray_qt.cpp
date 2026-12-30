@@ -11,7 +11,6 @@
 #include <QByteArray>
 #include <QDebug>
 #include <QMessageLogContext>
-#include <QMetaObject>
 #include <QString>
 #include <QThread>
 
@@ -49,8 +48,7 @@ namespace tray_qt {
   template<typename Operation>
   void on_tray_thread(Operation operation) {
     auto *const menu = state().trayMenu.get();
-    // A stopped tray thread can no longer service a blocking queued call.
-    if (!menu || !menu->notifications()) {
+    if (!menu) {
       return;
     }
     const auto invoke = [menu, operation]() {
@@ -61,7 +59,7 @@ namespace tray_qt {
     if (QThread::currentThread() == menu->thread()) {
       invoke();
     } else {
-      (void) QMetaObject::invokeMethod(menu, invoke, Qt::BlockingQueuedConnection);
+      menu->invokeFromWorker(invoke);
     }
   }
 

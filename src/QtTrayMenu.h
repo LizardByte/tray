@@ -7,9 +7,9 @@
 
 // standard includes
 #include <array>
-#include <atomic>
 #include <functional>
 #include <memory>
+#include <mutex>
 
 // qt includes
 #include <QMenu>
@@ -89,6 +89,12 @@ public:
    */
   tray_qt::NotificationCenter *notifications();
 
+  /**
+   * @brief Wait for the tray thread to handle a worker call or cancel it during shutdown.
+   * @param operation Wrapper that checks notifications() before accessing the active session.
+   */
+  void invokeFromWorker(std::function<void()> operation);
+
   /** @brief Deliver or clear the legacy message from the current tray structure. */
   void createNotification();
 
@@ -161,7 +167,9 @@ private:
   std::unique_ptr<QSystemTrayIcon> trayIcon;
   std::unique_ptr<QMenu> trayTopMenu;
   struct tray *trayStruct = nullptr;
-  std::atomic_bool running {false};  ///< Also checked by callers before queueing a blocking operation.
+  std::mutex workerMutex;  ///< Serialize worker submissions with changes to running.
+  QObject workerCalls;  ///< Dedicated receiver so shutdown can drain only synchronous worker calls.
+  bool running = false;
   bool blockingEventLoop = false;
   bool useTemplateIcon = false;  ///< Whether the macOS menu bar icon uses template rendering.
   struct tray_menu *getTrayMenuItem(const QAction *action);

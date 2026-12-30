@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <future>
 #include <new>
 #include <optional>
 #include <thread>
@@ -423,6 +424,30 @@ TEST_F(TrayQtCoverageTest, IndependentNotificationsSurviveTrayUpdates) {
   tray_simulate_notification_click_by_id(second);
   EXPECT_EQ(clicks, std::vector<tray_notification_id> {first});
   tray_notification_close_all();
+}
+
+/** @brief A queued notification must release its worker before shutdown and stay out of the next session. */
+TEST_F(TrayQtCoverageTest, ShutdownCancelsQueuedPostsBeforeRestart) {
+  InitTray();
+  std::promise<void> started;
+  auto ready = started.get_future();
+  auto worker = std::async(std::launch::async, [&started]() {
+    const tray_notification message {nullptr, "Old session", nullptr, TRAY_NOTIFICATION_DEFAULT, nullptr, nullptr};
+    started.set_value();
+    return tray_notify(&message);
+  });
+
+  // Hold the tray thread until the worker is waiting for its synchronous call.
+  ready.wait();
+  EXPECT_EQ(worker.wait_for(std::chrono::milliseconds(100)), std::future_status::timeout);
+  tray_exit();
+  trayRunning = false;
+  EXPECT_EQ(worker.wait_for(std::chrono::seconds(1)), std::future_status::ready);
+
+  // Pump the next session before joining so a stale call fails the test instead of hanging it.
+  InitTray();
+  PumpEvents();
+  EXPECT_EQ(worker.get(), 0u);
 }
 
 /** @brief Outstanding handles are invalidated by shutdown, including after reinitialization. */

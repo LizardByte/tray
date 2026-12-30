@@ -9,7 +9,9 @@
 // qt includes
 #include <QApplication>
 #include <QDebug>
+#include <QMetaObject>
 #include <QMouseEvent>
+#include <QSemaphore>
 #include <QStyle>
 
 // conditional includes
@@ -165,7 +167,10 @@ int QtTrayMenu::init(struct tray *tray, const bool notification, [[maybe_unused]
 
   trayIcon->setContextMenu(trayTopMenu.get());
   trayIcon->show();
-  running = true;
+  {
+    std::lock_guard lock(workerMutex);
+    running = true;
+  }
 
   if (notification) {
     createNotification();
@@ -210,8 +215,29 @@ int QtTrayMenu::loop(int blocking) {
   }
 }
 
+void QtTrayMenu::invokeFromWorker(std::function<void()> operation) {
+  auto done = std::make_shared<QSemaphore>();
+  const auto call = [operation = std::move(operation), done]() {
+    operation();
+    done->release();
+  };
+  {
+    std::lock_guard lock(workerMutex);
+    if (!running || !QMetaObject::invokeMethod(&workerCalls, call, Qt::QueuedConnection)) {
+      return;
+    }
+  }
+  // Never hold the submission lock while waiting for the tray thread.
+  done->acquire();
+}
+
 void QtTrayMenu::onExitRequested() {
-  running = false;
+  {
+    std::lock_guard lock(workerMutex);
+    running = false;
+  }
+  // The queued wrappers recheck notifications() and only release their waiters.
+  QCoreApplication::sendPostedEvents(&workerCalls, QEvent::MetaCall);
   useFallbackMenu = false;
   fallbackMenu = nullptr;
   center->shutdown();

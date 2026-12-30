@@ -249,6 +249,10 @@ to withdraw all independent messages. Close obsolete messages explicitly, since 
 do not report dismissal from history. Tray shutdown invalidates all handles and requests removal.
 Callbacks only work while the application is running.
 
+When a worker calls `tray_update()` or a notification API, it waits for the tray thread to process
+the call. Keep `tray_loop()` running while workers need the tray. Shutdown cancels queued calls
+and releases their callers before the loop stops. A cancelled `tray_notify()` returns zero.
+
 ### Desktop behavior
 
 `TRAY_NOTIFICATION_DEFAULT` lets the desktop choose when the banner fades. The entry may remain
