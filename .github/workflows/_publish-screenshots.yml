@@ -276,6 +276,12 @@ jobs:
             exit 0
           fi
 
+          {
+            echo "<details>"
+            echo "<summary>View screenshot comparisons</summary>"
+            echo
+          } >> pr-comment.md
+
           while IFS= read -r matrix; do
             [ -n "${matrix}" ] || continue
 
@@ -300,7 +306,8 @@ jobs:
             fi
 
             {
-              printf "### Matrix: \`%s\`\n\n" "${matrix}"
+              echo "<details>"
+              printf "<summary>%s</summary>\n\n" "${matrix}"
               echo "| Image | Baseline | PR |"
               echo "| --- | --- | --- |"
             } >> pr-comment.md
@@ -310,9 +317,6 @@ jobs:
 
             if [ ! -s "${tmp_all}" ]; then
               echo "| _(none)_ |  |  |" >> pr-comment.md
-              echo >> pr-comment.md
-              rm -f "${tmp_all}"
-              continue
             fi
 
             while IFS= read -r rel_file; do
@@ -333,9 +337,11 @@ jobs:
               printf "| \`%s\` | %s | %s |\n" "${rel_file}" "${baseline_cell}" "${pr_cell}" >> pr-comment.md
             done < "${tmp_all}"
 
-            echo >> pr-comment.md
+            printf '\n</details>\n\n' >> pr-comment.md
             rm -f "${tmp_all}"
           done < <(LC_ALL=C sort -u "${tmp_matrices}")
+
+          echo "</details>" >> pr-comment.md
 
           rm -f "${tmp_baseline}" "${tmp_pr}" "${tmp_matrices}"
           echo "Generated pr-comment.md"
