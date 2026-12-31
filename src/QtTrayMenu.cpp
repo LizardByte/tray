@@ -4,11 +4,14 @@
  */
 // standard includes
 #include <filesystem>
+#include <utility>
 
 // qt includes
 #include <QApplication>
 #include <QDebug>
+#include <QMetaObject>
 #include <QMouseEvent>
+#include <QSemaphore>
 #include <QStyle>
 
 // conditional includes
@@ -23,6 +26,7 @@
 #endif
 
 // local includes
+#include "NotificationImage.h"
 #include "QtTrayMenu.h"
 
 #if defined(_WIN32)
@@ -133,7 +137,6 @@ int QtTrayMenu::init(struct tray *tray, const bool notification, [[maybe_unused]
   }
 
   this->trayStruct = tray;
-  this->running = true;
 
   if (QApplication::applicationName().isEmpty() || QApplication::applicationName() == "TrayMenuApp") {
     QApplication::setApplicationName(tray->tooltip);
@@ -146,15 +149,28 @@ int QtTrayMenu::init(struct tray *tray, const bool notification, [[maybe_unused]
   trayIcon->setToolTip(QString::fromUtf8(tray->tooltip));
 
   connect(trayIcon.get(), &QSystemTrayIcon::activated, this, &QtTrayMenu::onTrayActivated);
+  // Qt's D-Bus tray also emits this signal for unrelated notifications.
+#ifndef TRAY_HAS_DBUS
   connect(trayIcon.get(), &QSystemTrayIcon::messageClicked, this, &QtTrayMenu::onMessageClicked);
-  connect(this, &QtTrayMenu::update, this, &QtTrayMenu::onUpdate);
-  connect(this, &QtTrayMenu::exit, this, &QtTrayMenu::onExitRequested);
-  connect(this, &QtTrayMenu::showMenu, this, &QtTrayMenu::onShowMenu);
+#endif
+  if (!center) {
+    center = std::make_unique<tray_qt::NotificationCenter>(tray_qt::createNotificationBackend());
+    connect(center.get(), &tray_qt::NotificationCenter::showFallback, this, &QtTrayMenu::showFallback);
+    connect(center.get(), &tray_qt::NotificationCenter::fallbackChanged, this, &QtTrayMenu::refreshNotifications);
+  }
+  center->setTrayIcon(trayIcon->icon());
+  connect(this, &QtTrayMenu::update, this, &QtTrayMenu::onUpdate, Qt::UniqueConnection);
+  connect(this, &QtTrayMenu::exit, this, &QtTrayMenu::onExitRequested, Qt::UniqueConnection);
+  connect(this, &QtTrayMenu::showMenu, this, &QtTrayMenu::onShowMenu, Qt::UniqueConnection);
 
   updateMenu(tray->menu);
 
   trayIcon->setContextMenu(trayTopMenu.get());
   trayIcon->show();
+  {
+    std::lock_guard lock(workerMutex);
+    running = true;
+  }
 
   if (notification) {
     createNotification();
@@ -170,6 +186,7 @@ void QtTrayMenu::onUpdate(struct tray *tray, const bool notify) {
   this->trayStruct = tray;
   if (const auto newIcon = lookupIcon(trayStruct->icon, useTemplateIcon); !newIcon.isNull()) {
     trayIcon->setIcon(newIcon);
+    center->setTrayIcon(newIcon);
   }
   trayIcon->setToolTip(QString::fromUtf8(trayStruct->tooltip));
 
@@ -198,9 +215,32 @@ int QtTrayMenu::loop(int blocking) {
   }
 }
 
+void QtTrayMenu::invokeFromWorker(std::function<void()> operation) {
+  auto done = std::make_shared<QSemaphore>();
+  const auto call = [operation = std::move(operation), done]() {
+    operation();
+    done->release();
+  };
+  {
+    std::lock_guard lock(workerMutex);
+    if (!running || !QMetaObject::invokeMethod(&workerCalls, call, Qt::QueuedConnection)) {
+      return;
+    }
+  }
+  // Never hold the submission lock while waiting for the tray thread.
+  done->acquire();
+}
+
 void QtTrayMenu::onExitRequested() {
-  // Mark as no longer running
-  running = false;
+  {
+    std::lock_guard lock(workerMutex);
+    running = false;
+  }
+  // The queued wrappers recheck notifications() and only release their waiters.
+  QCoreApplication::sendPostedEvents(&workerCalls, QEvent::MetaCall);
+  useFallbackMenu = false;
+  fallbackMenu = nullptr;
+  center->shutdown();
   // Remove tray menu references
   if (trayTopMenu) {
     trayTopMenu->hide();
@@ -235,6 +275,8 @@ void QtTrayMenu::updateMenu(struct tray_menu *items) {
   // Fill new tray menu instance
   createMenu(items, newTrayTopMenu.get());
   trayTopMenu = std::move(newTrayTopMenu);
+  fallbackMenu = nullptr;
+  refreshNotifications();
 }
 
 void QtTrayMenu::createMenu(struct tray_menu *items, QMenu *menu) {
@@ -259,16 +301,29 @@ void QtTrayMenu::createMenu(struct tray_menu *items, QMenu *menu) {
   }
 }
 
+tray_qt::NotificationCenter *QtTrayMenu::notifications() {
+  return running ? center.get() : nullptr;
+}
+
 void QtTrayMenu::createNotification() {
-  if (trayStruct && trayStruct->notification_title && trayStruct->notification_text) {
-    const auto title = QString::fromUtf8(trayStruct->notification_title);
-    const auto text = QString::fromUtf8(trayStruct->notification_text);
-    if (trayStruct->notification_icon) {
-      showMessage(title, text, trayStruct->notification_icon, trayStruct->notification_cb);
-    } else {
-      showMessage(title, text, trayStruct->notification_cb);
-    }
+  if (!trayStruct || !trayStruct->notification_text || !trayStruct->notification_text[0]) {
+    center->clearLegacy();
+    return;
   }
+  const tray_qt::Message message {
+    QString::fromUtf8(trayStruct->notification_title),
+    QString::fromUtf8(trayStruct->notification_text),
+    QString::fromUtf8(trayStruct->notification_icon),
+    false,
+    trayStruct->notification_cb != nullptr,
+    true,
+  };
+  // Route Linux actions by ID. Plasma also needs direct delivery for custom artwork.
+  bool native = false;
+#ifdef TRAY_HAS_DBUS
+  native = message.clickable || (!message.icon.isEmpty() && qEnvironmentVariable("XDG_CURRENT_DESKTOP").split(':').contains("KDE", Qt::CaseInsensitive));
+#endif
+  center->legacy(message, trayStruct->notification_cb, native);
 }
 
 QIcon QtTrayMenu::lookupIcon(QString icon, const bool useTemplate) const {
@@ -316,14 +371,15 @@ struct tray_menu *QtTrayMenu::getTrayMenuItem(const QAction *action) {
   return static_cast<struct tray_menu *>(action->property("tray_menu_item").value<void *>());
 }
 
-void QtTrayMenu::onMessageClicked() const {
-  if (notificationCallback == nullptr) {
-    return;
+void QtTrayMenu::onMessageClicked() {
+  if (useFallbackMenu) {
+    // Qt does not supply a notification ID. Never guess which callback was meant.
+    if (fallbackMenu) {
+      fallbackMenu->popup(QCursor::pos());
+    }
+  } else if (!center->fallbackMessages().isEmpty()) {
+    center->activate(0);
   }
-
-  auto callback = std::move(notificationCallback);
-  notificationCallback = nullptr;
-  callback();
 }
 
 void QtTrayMenu::configureAppMetadata(const QString &appName, const QString &appDisplayName, const QString &desktopName) const {
@@ -371,23 +427,48 @@ bool QtTrayMenu::supportsMessages() {
   return QSystemTrayIcon::supportsMessages();
 }
 
-void QtTrayMenu::showMessage(const QString &title, const QString &msg, std::function<void()> callback, const QSystemTrayIcon::MessageIcon icon, const int msecs) {
-  if (!trayIcon) {
+void QtTrayMenu::showFallback(const tray_qt::Message &message) {
+  if (!message.legacy) {
+    useFallbackMenu = true;
+  }
+#ifdef TRAY_HAS_DBUS
+  // Legacy actions also need a menu entry when the daemon cannot handle clicks.
+  if (message.clickable) {
+    useFallbackMenu = true;
+  }
+#endif
+  refreshNotifications();
+  if (!supportsMessages()) {
     return;
   }
-  if (QSystemTrayIcon::supportsMessages()) {
-    notificationCallback = std::move(callback);
-    emit trayIcon->showMessage(title, msg, icon, msecs);
+  const int timeout = message.persistent ? 0 : 10000;
+  if (message.icon.isEmpty()) {
+    trayIcon->showMessage(message.title, message.text, QSystemTrayIcon::Information, timeout);
+  } else {
+    trayIcon->showMessage(message.title, message.text, tray_qt::notificationIcon(message.icon, trayIcon->icon()), timeout);
   }
 }
 
-void QtTrayMenu::showMessage(const QString &title, const QString &msg, const QString &iconPath, std::function<void()> callback, const int msecs) {
-  if (!trayIcon) {
+void QtTrayMenu::refreshNotifications() {
+  if (!useFallbackMenu || !trayTopMenu) {
     return;
   }
-  if (QSystemTrayIcon::supportsMessages()) {
-    notificationCallback = std::move(callback);
-    emit trayIcon->showMessage(title, msg, lookupIcon(iconPath), msecs);
+  if (fallbackMenu) {
+    trayTopMenu->removeAction(fallbackMenu->menuAction());
+    fallbackMenu->deleteLater();
+    fallbackMenu = nullptr;
+  }
+  const auto messages = center->fallbackMessages();
+  if (messages.isEmpty()) {
+    return;
+  }
+  fallbackMenu = trayTopMenu->addMenu(tr("Notifications"));
+  for (auto it = messages.cbegin(); it != messages.cend(); ++it) {
+    auto label = it->title.isEmpty() ? it->text : it->title + QStringLiteral(" — ") + it->text;
+    const auto *action = fallbackMenu->addAction(label.replace("&", "&&"));
+    connect(action, &QAction::triggered, this, [this, token = it.key()]() {
+      center->finish(token, true);
+    });
   }
 }
 
@@ -408,17 +489,6 @@ void QtTrayMenu::clickMenuItem(int index) const {
     return;
   }
   emit action->trigger();
-}
-
-void QtTrayMenu::clickMessage() const {
-  if (!trayIcon) {
-    return;
-  }
-  emit trayIcon->messageClicked();
-}
-
-void QtTrayMenu::clearMessageCallback() const {
-  notificationCallback = nullptr;
 }
 
 #ifdef TRAY_ENABLE_TEST_HOOKS

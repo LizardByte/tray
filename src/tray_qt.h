@@ -9,6 +9,9 @@
 #include <string_view>
 
 namespace tray_qt {
+  /** @brief Configure Qt platform candidates before constructing the first GUI application. */
+  void configure_platform();
+
   /**
    * @brief Select the ordered Qt platform plugin candidates for Linux.
    *

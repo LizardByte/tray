@@ -9,6 +9,7 @@
 // standard includes
 #include <array>
 #include <chrono>
+#include <iostream>
 #include <string>
 #include <thread>
 
@@ -56,6 +57,31 @@ namespace {
   }
 }  // namespace
 #endif
+
+bool verifyNotificationDelivery(tray_notification_id id) {
+  if (!id) {
+    return false;
+  }
+#ifdef TRAY_TEST_NATIVE_NOTIFICATIONS
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  do {
+    tray_loop(0);
+    const int status = tray_notification_native_status(id);
+    if (status < 0) {
+      std::cerr << "Notification " << id << " fell back to Qt or was withdrawn before acknowledgement\n";
+      return false;
+    }
+    if (status > 0) {
+      return true;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  } while (std::chrono::steady_clock::now() < deadline);
+  std::cerr << "Timed out waiting for native delivery of notification " << id << '\n';
+  return false;
+#else
+  return true;
+#endif
+}
 
 void dismissNativeNotifications() {
 #if defined(__linux__)

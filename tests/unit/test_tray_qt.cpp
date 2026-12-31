@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <future>
 #include <new>
 #include <optional>
 #include <thread>
@@ -385,6 +386,104 @@ TEST_F(TrayQtCoverageTest, ResolveTrayIconFromIconPathArray) {
 
   tray_update(iconPathTray);
   PumpEvents();
+}
+
+/** @brief A tray update cannot replace an independent notification or redirect its click. */
+TEST_F(TrayQtCoverageTest, IndependentNotificationsSurviveTrayUpdates) {
+  ASSERT_NO_FATAL_FAILURE(InitTray());
+#if defined(__APPLE__) && defined(TRAY_TEST_NATIVE_NOTIFICATIONS)
+  ASSERT_NO_FATAL_FAILURE(authorizeTestNotifications());
+#endif
+  std::vector<tray_notification_id> clicks;
+  tray_notification message {
+    "Test notification",
+    "First message",
+    "icon.png",
+    TRAY_NOTIFICATION_PERSISTENT,
+    [](tray_notification_id id, auto *context) {
+      static_cast<std::vector<tray_notification_id> *>(context)->push_back(id);
+    },
+    &clicks,
+  };
+  const auto first = tray_notify(&message);
+  ASSERT_TRUE(verifyNotificationDelivery(first));
+  message.lifetime = TRAY_NOTIFICATION_DEFAULT;
+  message.text = "Second message";
+  const auto second = tray_notify(&message);
+  ASSERT_TRUE(verifyNotificationDelivery(second));
+  ASSERT_NE(second, first);
+  tray_update(trayData);
+  message.text = "Updated second message";
+  ASSERT_EQ(tray_notification_update(second, &message), 0);
+  ASSERT_TRUE(verifyNotificationDelivery(second));
+  message.text = "";
+  EXPECT_EQ(tray_notification_update(first, &message), -1);
+  EXPECT_EQ(tray_notify(&message), 0u);
+  EXPECT_EQ(tray_notify(nullptr), 0u);
+  EXPECT_EQ(tray_notification_close(0), -1);
+  tray_simulate_notification_click_by_id(first);
+  tray_simulate_notification_click_by_id(first);
+  EXPECT_EQ(tray_notification_close(second), 0);
+  tray_simulate_notification_click_by_id(second);
+  EXPECT_EQ(clicks, std::vector<tray_notification_id> {first});
+  tray_notification_close_all();
+}
+
+/** @brief A queued notification must release its worker before shutdown and stay out of the next session. */
+TEST_F(TrayQtCoverageTest, ShutdownCancelsQueuedPostsBeforeRestart) {
+  InitTray();
+  std::promise<void> started;
+  auto ready = started.get_future();
+  std::promise<tray_notification_id> result;
+  auto posted = result.get_future();
+  std::thread worker([&started, &result]() {
+    const tray_notification message {nullptr, "Old session", nullptr, TRAY_NOTIFICATION_DEFAULT, nullptr, nullptr};
+    started.set_value();
+    result.set_value(tray_notify(&message));
+  });
+
+  // Hold the tray thread until the worker is waiting for its synchronous call.
+  ready.wait();
+  EXPECT_EQ(posted.wait_for(std::chrono::milliseconds(100)), std::future_status::timeout);
+  tray_exit();
+  trayRunning = false;
+  EXPECT_EQ(posted.wait_for(std::chrono::seconds(1)), std::future_status::ready);
+
+  // Pump the next session before joining so a stale call fails the test instead of hanging it.
+  InitTray();
+  PumpEvents();
+  worker.join();
+  EXPECT_EQ(posted.get(), 0u);
+}
+
+/** @brief Outstanding handles are invalidated by shutdown, including after reinitialization. */
+TEST_F(TrayQtCoverageTest, NotificationHandlesDoNotOutliveTheTray) {
+  ASSERT_NO_FATAL_FAILURE(InitTray());
+#if defined(__APPLE__) && defined(TRAY_TEST_NATIVE_NOTIFICATIONS)
+  ASSERT_NO_FATAL_FAILURE(authorizeTestNotifications());
+#endif
+  tray_notification message {nullptr, "Before restart", nullptr, TRAY_NOTIFICATION_DEFAULT, nullptr, nullptr};
+  const auto id = tray_notify(&message);
+  ASSERT_TRUE(verifyNotificationDelivery(id));
+  tray_exit();
+  trayRunning = false;
+  EXPECT_EQ(tray_notify(&message), 0u);
+  EXPECT_EQ(tray_notification_close(id), -1);
+  // The previous event loop is no longer being pumped. A worker must be able
+  // to retire its state without waiting for the tray thread to respond.
+  std::thread worker([id]() {
+    EXPECT_EQ(tray_notification_close(id), -1);
+  });
+  worker.join();
+  InitTray();
+  EXPECT_EQ(tray_notification_update(id, &message), -1);
+  // Plasma can reject identical notifications sent less than a second apart.
+  message.text = "After restart";
+  const auto next = tray_notify(&message);
+  ASSERT_TRUE(verifyNotificationDelivery(next));
+  EXPECT_NE(next, id);
+  tray_notification_close_all();
+  EXPECT_EQ(tray_notification_close(next), -1);
 }
 
 TEST_F(TrayQtCoverageTest, NotificationWithoutCallbackDoesNotInvokeOnSimulation) {

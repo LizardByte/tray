@@ -6,6 +6,8 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstdlib>
+#include <filesystem>
 #include <new>
 #include <ostream>
 #include <string>
@@ -16,6 +18,16 @@
 
 #if defined(_WIN32) || defined(_WIN64)
   #include <Windows.h>
+#endif
+
+#ifdef TRAY_TEST_NATIVE_NOTIFICATIONS
+  // qt includes
+  #include <QIcon>
+  #include <QImage>
+  #ifdef TRAY_HAS_DBUS
+    #include <QGuiApplication>
+    #include <QScreen>
+  #endif
 #endif
 
 // local includes
@@ -56,6 +68,54 @@ namespace {
 
   void PrintTo(const TrayIconParam &param, std::ostream *os) {
     *os << param.name;
+  }
+
+#ifdef TRAY_TEST_NATIVE_NOTIFICATIONS
+  bool shouldCheckNotificationArtwork(const char *icon) {
+    return lizardbyte::common::is_github_actions() && std::filesystem::path(icon).has_extension();
+  }
+
+  bool showsNotificationArtwork(const std::filesystem::path &file, const char *icon) {
+    const auto artwork = QIcon(icon).pixmap(32, 32).toImage();
+    if (artwork.isNull()) {
+      return false;
+    }
+    const auto expected = artwork.pixelColor(artwork.width() / 4, artwork.height() / 4);
+    const QImage screenshot(QString::fromUtf8(file.u8string().c_str()));
+    // Each fixture has a solid background. Require more pixels than two 16x16
+    // icons so the system tray and Windows app header alone cannot pass.
+    int matching = 0;
+    for (int y = 0; y < screenshot.height(); ++y) {
+      for (int x = 0; x < screenshot.width(); ++x) {
+        const auto pixel = screenshot.pixelColor(x, y);
+        if (std::abs(pixel.red() - expected.red()) <= 5 && std::abs(pixel.green() - expected.green()) <= 5 && std::abs(pixel.blue() - expected.blue()) <= 5) {
+          ++matching;
+        }
+      }
+    }
+    return matching > 512;
+  }
+#endif
+
+#if defined(TRAY_TEST_NATIVE_NOTIFICATIONS) && defined(TRAY_HAS_DBUS)
+  // Compare the banner area on the CI desktop, excluding the panel and clock.
+  QImage plasmaBannerArea() {
+    auto *screen = QGuiApplication::primaryScreen();
+    if (!screen || !lizardbyte::common::is_github_actions()) {
+      return {};
+    }
+    const auto size = screen->size();
+    return screen->grabWindow(0, size.width() / 2, size.height() / 2, size.width() / 2, size.height() * 2 / 5).toImage();
+  }
+#endif
+
+  void verifyPlasmaNotification() {
+#if defined(TRAY_TEST_NATIVE_NOTIFICATIONS) && defined(TRAY_HAS_DBUS)
+    if (lizardbyte::common::is_github_actions()) {
+      // CI runs Plasma, where both custom icons and click actions require D-Bus.
+      EXPECT_EQ(tray_notification_native_status(0), 1);
+    }
+#endif
   }
 
   std::string nativeNotificationSkipReason() {
@@ -257,6 +317,41 @@ protected:
     }
   }
 
+  bool captureNotification(const std::string &name, [[maybe_unused]] const char *icon) const {
+#if defined(TRAY_TEST_NATIVE_NOTIFICATIONS) && !defined(__APPLE__)
+    if (shouldCheckNotificationArtwork(icon)) {
+      const auto file = screenshotsRoot() / (name + ".png");
+      // A daemon can acknowledge a notification before the banner is visible.
+      for (int attempt = 0; attempt < 3; ++attempt) {
+        if (captureScreenshot(name) && showsNotificationArtwork(file, icon)) {
+          return true;
+        }
+        WaitForTrayReady();
+      }
+      return false;
+    }
+#endif
+    return captureScreenshot(name);
+  }
+
+#ifdef TRAY_TEST_NATIVE_NOTIFICATIONS
+  /** @brief Capture the platform notification and process any dismissal during the screenshot. */
+  bool captureNativeArtwork(const std::string &name, const char *icon) const {
+    WaitForNotificationReady();
+  #ifdef __APPLE__
+    bool captured = captureTestNotification(name);
+    // Other cards can appear above ours in Notification Center. Check the entire saved image.
+    if (captured && shouldCheckNotificationArtwork(icon)) {
+      captured = showsNotificationArtwork(screenshotsRoot() / (name + ".png"), icon);
+    }
+  #else
+    const bool captured = captureNotification(name, icon);
+  #endif
+    tray_loop(0);
+    return captured;
+  }
+#endif
+
   void WaitForNotificationReady() const {
     WaitForTrayReady();
 #if defined(_WIN32) || defined(__APPLE__)
@@ -414,7 +509,8 @@ TEST_P(TrayNotificationIconTest, TestNotificationDisplay) {
   tray_update(&testTray);
 
   WaitForNotificationReady();
-  EXPECT_TRUE(captureScreenshot(std::string("tray_notification_") + iconParam.name + "_icon"));
+  verifyPlasmaNotification();
+  EXPECT_TRUE(captureNotification(std::string("tray_notification_") + iconParam.name + "_icon", iconParam.icon));
 
   // Clear notification
   testTray.notification_title = nullptr;
@@ -423,6 +519,76 @@ TEST_P(TrayNotificationIconTest, TestNotificationDisplay) {
   tray_update(&testTray);
   waitForNativeNotificationTimeout();
 }
+
+#ifdef TRAY_TEST_NATIVE_NOTIFICATIONS
+/** @brief Capture native notification artwork and handle updates without accepting a Qt balloon. */
+TEST_F(TrayTest, NativeNotificationScreenshots) {
+  const auto reason = nativeNotificationSkipReason();
+  ASSERT_TRUE(reason.empty()) << reason;
+  trayRunning = tray_init(&testTray) == 0;
+  ASSERT_TRUE(trayRunning);
+  WaitForTrayReady();
+  #ifdef __APPLE__
+  ASSERT_NO_FATAL_FAILURE(authorizeTestNotifications());
+  #endif
+
+  tray_notification message {"Native notification", "PNG file", TRAY_ICON_PNG, TRAY_NOTIFICATION_DEFAULT, nullptr, nullptr};
+  #ifdef TRAY_HAS_DBUS
+  // A desktop's default timeout can expire during screenshot capture. The
+  // independent notification test checks default delivery without that delay.
+  message.lifetime = TRAY_NOTIFICATION_PERSISTENT;
+  const auto background = plasmaBannerArea();
+  #endif
+  const auto captureNative = [&](tray_notification_id id, const std::string &name) {
+    ASSERT_TRUE(verifyNotificationDelivery(id));
+    bool captured = captureNativeArtwork(name, message.icon);
+    ASSERT_EQ(tray_notification_native_status(id), 1);
+  #ifdef TRAY_HAS_DBUS
+    // Plasma can acknowledge a live notification without displaying a banner.
+    // Refresh once only when the desktop is unchanged, never for incorrect artwork.
+    if (!background.isNull() && plasmaBannerArea() == background) {
+      RecordProperty(name + "_refresh", 1);
+      ASSERT_EQ(tray_notification_update(id, &message), 0);
+      ASSERT_TRUE(verifyNotificationDelivery(id));
+      captured = captureNativeArtwork(name, message.icon);
+      ASSERT_EQ(tray_notification_native_status(id), 1);
+      EXPECT_FALSE(plasmaBannerArea() == background) << name;
+    }
+  #endif
+    ASSERT_TRUE(captured) << name;
+  };
+
+  const auto id = tray_notify(&message);
+  ASSERT_NO_FATAL_FAILURE(captureNative(id, "tray_notification_native_png_icon"));
+
+  message.text = "ICO file";
+  message.icon = TRAY_ICON_ICO;
+  ASSERT_EQ(tray_notification_update(id, &message), 0);
+  ASSERT_NO_FATAL_FAILURE(captureNative(id, "tray_notification_native_ico_icon"));
+
+  ASSERT_FALSE(QIcon::fromTheme(TRAY_ICON_THEMED).pixmap(64, 64).isNull()) << "Missing theme icon: " << TRAY_ICON_THEMED;
+  message.title = "Qt theme icon";
+  message.text = TRAY_ICON_THEMED;
+  message.icon = TRAY_ICON_THEMED;
+  ASSERT_EQ(tray_notification_update(id, &message), 0);
+  ASSERT_NO_FATAL_FAILURE(captureNative(id, "tray_notification_native_themed_icon"));
+
+  message = {
+    "Clickable notification",
+    "SVG file",
+    TRAY_ICON_SVG,
+    TRAY_NOTIFICATION_PERSISTENT,
+    [](tray_notification_id, auto *) {
+      ADD_FAILURE() << "Unexpected notification click during screenshot capture";
+    },
+    nullptr,
+  };
+  ASSERT_EQ(tray_notification_update(id, &message), 0);
+  ASSERT_NO_FATAL_FAILURE(captureNative(id, "tray_notification_native_svg_icon"));
+  EXPECT_EQ(tray_notification_close(id), 0);
+  EXPECT_EQ(tray_notification_native_status(id), -1);
+}
+#endif
 
 TEST_P(TrayNotificationIconTest, TestNotificationCallback) {
   if (const std::string skipReason = nativeNotificationSkipReason(); !skipReason.empty()) {
@@ -663,6 +829,7 @@ TEST_P(TrayNotificationIconTest, TestNotificationCallbackFiredOnClick) {
 
   // Allow the notification to be sent before simulating the click.
   WaitForTrayReady();
+  verifyPlasmaNotification();
 
   tray_simulate_notification_click();
   tray_loop(0);

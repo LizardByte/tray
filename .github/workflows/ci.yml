@@ -48,6 +48,7 @@ jobs:
       matrix:
         include:
           - os: macos-latest
+            test_executable: ./test_tray.app/Contents/MacOS/test_tray
             shell: "bash"
             qt_version: '6'
           - os: ubuntu-latest
@@ -124,6 +125,34 @@ jobs:
         if: runner.os == 'macOS'
         uses: ./.github/actions/configure-macos-screen-recording
 
+      - name: Start macOS Notification Center
+        if: runner.os == 'macOS' && runner.environment == 'github-hosted'
+        run: |
+          # Undo the runner image's "launchctl unload -w" in its logged-in user session.
+          # Delivery can succeed even when there is no UI to display the messages.
+          notification_center_running() {
+            pgrep -u "$UID" -f '(^|/)NotificationCenter( |$)'
+          }
+          if notification_center_running; then
+            exit 0
+          fi
+
+          agent=/System/Library/LaunchAgents/com.apple.notificationcenterui.plist
+          if [[ -f "$agent" ]] && ! launchctl load -w "$agent"; then
+            echo "::warning::Could not load $agent, trying Launch Services"
+          fi
+          if ! notification_center_running && ! open -g /System/Library/CoreServices/NotificationCenter.app; then
+            echo "::warning::Cannot open Notification Center"
+          fi
+          for _ in {1..10}; do
+            if notification_center_running; then
+              exit 0
+            fi
+            sleep 1
+          done
+          # Run the suite so a missing panel fails the screenshot test alone.
+          echo "::warning::Notification Center has not started yet"
+
       - name: Setup Dependencies Windows
         if: runner.os == 'Windows'
         uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e  # v2.35.0
@@ -134,6 +163,7 @@ jobs:
             doxygen
             mingw-w64-ucrt-x86_64-binutils
             mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-cppwinrt
             mingw-w64-ucrt-x86_64-graphviz
             mingw-w64-ucrt-x86_64-imagemagick
             mingw-w64-ucrt-x86_64-ninja
@@ -175,6 +205,7 @@ jobs:
 
           cmake \
             -DBUILD_DOCS=${DOCS} \
+            -DTRAY_TEST_NATIVE_NOTIFICATIONS=ON \
             -DCMAKE_BUILD_TYPE:STRING=Debug \
             -B build \
             -G Ninja \
@@ -182,6 +213,16 @@ jobs:
 
       - name: Build
         run: ninja -C build
+
+      - name: Check test app signature for Notification Center
+        if: runner.os == 'macOS'
+        working-directory: build/tests
+        run: |
+          # The Apple Silicon linker signs the executable, which may leave the bundle unsealed.
+          if ! codesign --verify --strict test_tray.app; then
+            codesign --force --sign - test_tray.app
+            codesign --verify --strict test_tray.app
+          fi
 
       - name: Init tray icon (Windows)
         if: runner.os == 'Windows'
@@ -194,11 +235,25 @@ jobs:
 
       - name: Run tests
         id: test
-        timeout-minutes: 3
+        timeout-minutes: 5
         working-directory: build/tests
         env:
+          TEST_EXECUTABLE: ${{ matrix.test_executable || './test_tray' }}
+          QT_FORCE_STDERR_LOGGING: '1'
+          # The virtual desktop starts Plasma in another process.
+          XDG_CURRENT_DESKTOP: ${{ runner.os == 'Linux' && 'KDE' || '' }}
           QT_QPA_PLATFORMTHEME: ${{ runner.os == 'Linux' && matrix.qt_version == '5' && 'gtk3' || '' }}
-        run: ./test_tray --gtest_color=yes --gtest_output=xml:test_results.xml
+        run: |
+          set -e
+          "${TEST_EXECUTABLE}" --gtest_color=yes --gtest_output=xml:test_results.xml
+          # A skipped screenshot fixture must not count as successful native coverage.
+          for icon in png ico themed svg; do
+            test -s "screenshots/tray_notification_native_${icon}_icon.png"
+          done
+
+      - name: Verify test app signature after capture
+        if: runner.os == 'macOS' && !cancelled() && (steps.test.outcome == 'success' || steps.test.outcome == 'failure')
+        run: codesign --verify --strict --verbose=2 build/tests/test_tray.app
 
       - name: Upload screenshots
         if: >-
