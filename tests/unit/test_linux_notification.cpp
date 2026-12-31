@@ -271,7 +271,7 @@ TEST(LinuxNotificationTest, RespectsServiceCapabilities) {
 /** @brief Closing a notification from an on-demand daemon must not dismiss a reused ID on its replacement. */
 TEST_F(NotificationHandoverTest, ClosesOnDemandNotificationOnOriginalOwner) {
   tray_qt::Notification notification(client);
-  ASSERT_TRUE(notification.show(11, {"Pairing", "Click", {}, true, true}));
+  ASSERT_TRUE(notification.show(11, {"Clickable", "Click", {}, true, true}));
 
   // A blocking round trip orders the initial lookup before registration without pumping Qt.
   auto lookup = QDBusMessage::createMethodCall("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetNameOwner");
@@ -318,7 +318,7 @@ TEST_F(NotificationHandoverTest, FallsBackOnlyForUnsentMessagesOnServiceRestart)
     return original.pending.size() == 1;
   }));
   original.delayCapabilities = true;
-  message.title = "Pairing";
+  message.title = "Waiting";
   const auto waiting = center.post(message);
   const auto cancelled = center.post(message);
   ASSERT_TRUE(waitFor([this]() {
@@ -338,7 +338,7 @@ TEST_F(NotificationHandoverTest, FallsBackOnlyForUnsentMessagesOnServiceRestart)
   EXPECT_TRUE(clicks.isEmpty());
   const auto fallback = center.fallbackMessages();
   ASSERT_EQ(fallback.size(), 1);
-  EXPECT_EQ(fallback.first().title, "Pairing");
+  EXPECT_EQ(fallback.first().title, "Waiting");
   center.finish(fallback.firstKey(), true);
   center.finish(fallback.firstKey(), true);
   EXPECT_EQ(clicks, QList<tray_notification_id> {waiting});
@@ -368,7 +368,7 @@ TEST(LinuxNotificationTest, RoutesIndependentDefaultActionsOnAPrivateBus) {
   QObject::connect(notification.events.get(), &tray_qt::NotificationEvents::failed, [&fallbacks](quint64 token) {
     fallbacks.append(token);
   });
-  tray_qt::Message message {"Pairing", "One & two", "tray-test-daemon-only", false, true, true};
+  tray_qt::Message message {"Test title", "One & two", "tray-test-daemon-only", false, true, true};
   const auto delivered = [&notification]() {
     return notification.findChild<QDBusPendingCallWatcher *>() == nullptr;
   };
@@ -384,7 +384,7 @@ TEST(LinuxNotificationTest, RoutesIndependentDefaultActionsOnAPrivateBus) {
   EXPECT_TRUE(notification.delivered(11));
   ASSERT_EQ(handler.arguments.size(), 8);
   EXPECT_EQ(handler.arguments.at(2).toString(), "tray-test-daemon-only");
-  EXPECT_EQ(handler.arguments.at(3).toString(), "Pairing");
+  EXPECT_EQ(handler.arguments.at(3).toString(), "Test title");
   EXPECT_EQ(handler.arguments.at(4).toString(), "One &amp; two");
   const auto actions = handler.arguments.at(5).toStringList();
   ASSERT_EQ(actions.size(), 2);
@@ -440,7 +440,7 @@ TEST(LinuxNotificationTest, RoutesIndependentDefaultActionsOnAPrivateBus) {
   }));
   notification.close(14);
   handler.releasePending(server);
-  message.title = "Pairing";
+  message.title = "Test title";
   ASSERT_TRUE(waitFor([&handler]() {
     return handler.withdrawn.contains(4u);
   }));

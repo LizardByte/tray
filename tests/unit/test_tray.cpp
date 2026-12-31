@@ -522,7 +522,7 @@ TEST_F(TrayTest, NativeNotificationScreenshots) {
   ASSERT_NO_FATAL_FAILURE(authorizeTestNotifications());
   #endif
 
-  tray_notification message {"Stream started", "PNG file", TRAY_ICON_PNG, TRAY_NOTIFICATION_DEFAULT, nullptr, nullptr};
+  tray_notification message {"Native notification", "PNG file", TRAY_ICON_PNG, TRAY_NOTIFICATION_DEFAULT, nullptr, nullptr};
   #ifdef TRAY_HAS_DBUS
   // A desktop's default timeout can expire during screenshot capture. The
   // independent notification test checks default delivery without that delay.
@@ -564,12 +564,12 @@ TEST_F(TrayTest, NativeNotificationScreenshots) {
   ASSERT_NO_FATAL_FAILURE(captureNative(id, "tray_notification_native_themed_icon"));
 
   message = {
-    "Pairing request",
-    "SVG file - click to enter a PIN",
+    "Clickable notification",
+    "SVG file",
     TRAY_ICON_SVG,
     TRAY_NOTIFICATION_PERSISTENT,
     [](tray_notification_id, auto *) {
-      ADD_FAILURE() << "Unexpected activation of the pairing request during screenshot capture";
+      ADD_FAILURE() << "Unexpected notification click during screenshot capture";
     },
     nullptr,
   };

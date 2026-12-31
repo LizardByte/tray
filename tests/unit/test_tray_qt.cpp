@@ -396,8 +396,8 @@ TEST_F(TrayQtCoverageTest, IndependentNotificationsSurviveTrayUpdates) {
 #endif
   std::vector<tray_notification_id> clicks;
   tray_notification message {
-    "Pairing",
-    "Open the pairing page",
+    "Test notification",
+    "First message",
     "icon.png",
     TRAY_NOTIFICATION_PERSISTENT,
     [](tray_notification_id id, auto *context) {
@@ -408,12 +408,12 @@ TEST_F(TrayQtCoverageTest, IndependentNotificationsSurviveTrayUpdates) {
   const auto first = tray_notify(&message);
   ASSERT_TRUE(verifyNotificationDelivery(first));
   message.lifetime = TRAY_NOTIFICATION_DEFAULT;
-  message.text = "Stream started";
+  message.text = "Second message";
   const auto second = tray_notify(&message);
   ASSERT_TRUE(verifyNotificationDelivery(second));
   ASSERT_NE(second, first);
   tray_update(trayData);
-  message.text = "Stream stopped";
+  message.text = "Updated second message";
   ASSERT_EQ(tray_notification_update(second, &message), 0);
   ASSERT_TRUE(verifyNotificationDelivery(second));
   message.text = "";
