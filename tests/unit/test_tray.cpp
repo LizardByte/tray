@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdlib>
+#include <filesystem>
 #include <new>
 #include <ostream>
 #include <string>
@@ -69,8 +70,18 @@ namespace {
     *os << param.name;
   }
 
-#if defined(TRAY_TEST_NATIVE_NOTIFICATIONS) && !defined(__APPLE__)
-  bool showsNotificationArtwork(const QImage &screenshot, const QColor &expected) {
+#ifdef TRAY_TEST_NATIVE_NOTIFICATIONS
+  bool shouldCheckNotificationArtwork(const char *icon) {
+    return lizardbyte::common::is_github_actions() && std::filesystem::path(icon).has_extension();
+  }
+
+  bool showsNotificationArtwork(const std::filesystem::path &file, const char *icon) {
+    const auto artwork = QIcon(icon).pixmap(32, 32).toImage();
+    if (artwork.isNull()) {
+      return false;
+    }
+    const auto expected = artwork.pixelColor(artwork.width() / 4, artwork.height() / 4);
+    const QImage screenshot(QString::fromUtf8(file.u8string().c_str()));
     // Each fixture has a solid background. Require more pixels than two 16x16
     // icons so the system tray and Windows app header alone cannot pass.
     int matching = 0;
@@ -308,16 +319,11 @@ protected:
 
   bool captureNotification(const std::string &name, [[maybe_unused]] const char *icon) const {
 #if defined(TRAY_TEST_NATIVE_NOTIFICATIONS) && !defined(__APPLE__)
-    if (lizardbyte::common::is_github_actions() && std::filesystem::path(icon).has_extension()) {
-      const auto artwork = QIcon(icon).pixmap(32, 32).toImage();
-      if (artwork.isNull()) {
-        return false;
-      }
-      const auto expected = artwork.pixelColor(artwork.width() / 4, artwork.height() / 4);
-      const auto file = QString::fromUtf8((screenshotsRoot() / (name + ".png")).u8string().c_str());
+    if (shouldCheckNotificationArtwork(icon)) {
+      const auto file = screenshotsRoot() / (name + ".png");
       // A daemon can acknowledge a notification before the banner is visible.
       for (int attempt = 0; attempt < 3; ++attempt) {
-        if (captureScreenshot(name) && showsNotificationArtwork(QImage(file), expected)) {
+        if (captureScreenshot(name) && showsNotificationArtwork(file, icon)) {
           return true;
         }
         WaitForTrayReady();
@@ -330,10 +336,14 @@ protected:
 
 #ifdef TRAY_TEST_NATIVE_NOTIFICATIONS
   /** @brief Capture the platform notification and process any dismissal during the screenshot. */
-  bool captureNativeArtwork(const std::string &name, [[maybe_unused]] const char *icon) const {
+  bool captureNativeArtwork(const std::string &name, const char *icon) const {
     WaitForNotificationReady();
   #ifdef __APPLE__
-    const bool captured = captureTestNotification(name);
+    bool captured = captureTestNotification(name);
+    // Other cards can appear above ours in Notification Center. Check the entire saved image.
+    if (captured && shouldCheckNotificationArtwork(icon)) {
+      captured = showsNotificationArtwork(screenshotsRoot() / (name + ".png"), icon);
+    }
   #else
     const bool captured = captureNotification(name, icon);
   #endif

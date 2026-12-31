@@ -193,9 +193,10 @@ unchanged, CI refreshes the handle once and records the refresh in the test XML.
 must be native. Separate tests verify default delivery.
 
 Both suites use the installed `mail-message-new` icon, so the artwork varies by platform and theme.
-On Linux and Windows,
-CI checks that each file icon's background color appears in the screenshot at notification size.
-Inspect the themed screenshots visually. Simulated clicks test callback routing separately.
+For PNG, ICO and SVG files, CI checks that each native screenshot shows the icon's background
+color at notification size. The check scans the entire saved image so other cards can appear
+above the test notification on macOS. Linux and Windows also check the legacy screenshots.
+Inspect the themed icons visually. Simulated clicks test callback routing separately.
 
 Use an interactive desktop with a session bus and notification service on Linux. On Windows the
 test process registers a temporary AppUserModelID for the current user and removes it at teardown.
