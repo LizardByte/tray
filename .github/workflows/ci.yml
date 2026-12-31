@@ -128,6 +128,27 @@ jobs:
         if: runner.os == 'macOS'
         uses: ./.github/actions/configure-macos-screen-recording
 
+      - name: Start macOS Notification Center
+        if: runner.os == 'macOS' && runner.environment == 'github-hosted'
+        run: |
+          # actions/runner-images disables the UI agent in images/macos/scripts/build/configure-system.sh.
+          # The notification service still accepts messages while the UI is absent.
+          domain="gui/$UID"
+          agent=com.apple.notificationcenterui
+          launchctl enable "$domain/$agent"
+          if ! launchctl print "$domain/$agent" >/dev/null 2>&1; then
+            launchctl bootstrap "$domain" "/System/Library/LaunchAgents/$agent.plist"
+          fi
+          launchctl kickstart -p "$domain/$agent"
+          for _ in {1..10}; do
+            if pgrep -u "$UID" -f '(^|/)NotificationCenter( |$)'; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::Notification Center did not start in $domain"
+          exit 1
+
       - name: Setup Dependencies Windows
         if: runner.os == 'Windows'
         uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c  # v2.34.0
