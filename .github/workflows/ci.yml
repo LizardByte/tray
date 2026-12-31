@@ -144,8 +144,8 @@ jobs:
           if [[ -f "$agent" ]] && ! launchctl load -w "$agent"; then
             echo "::warning::Could not load $agent, trying Launch Services"
           fi
-          if ! notification_center_running; then
-            open -g /System/Library/CoreServices/NotificationCenter.app || echo "::warning::Cannot open Notification Center"
+          if ! notification_center_running && ! open -g /System/Library/CoreServices/NotificationCenter.app; then
+            echo "::warning::Cannot open Notification Center"
           fi
           for _ in {1..10}; do
             if notification_center_running; then
