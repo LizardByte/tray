@@ -149,10 +149,14 @@ signals:
   void showMenu() const;
 
 private:
-  void createMenu(struct tray_menu *items, QMenu *menu);
   void refreshNotifications();
   void showFallback(const tray_qt::Message &message);
-  void updateMenu(struct tray_menu *items);
+  /**
+   * @brief Synchronize one menu level while preserving actions cached by the tray host.
+   * @param menu Existing root menu or submenu.
+   * @param items Null-terminated array of items, or null for an empty menu.
+   */
+  void updateMenu(QMenu &menu, struct tray_menu *items);
   /**
    * @brief Find artwork for the tray.
    * @param icon Icon path or theme name.
