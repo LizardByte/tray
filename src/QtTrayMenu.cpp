@@ -14,6 +14,7 @@
 #include <QMouseEvent>
 #include <QSemaphore>
 #include <QStyle>
+#include <QtAlgorithms>
 
 // conditional includes
 #ifdef TRAY_ENABLE_TEST_HOOKS
@@ -46,13 +47,32 @@ namespace {
       if (!items || !items->text) {
         return false;
       }
-      const bool separator = std::strcmp(items->text, "-") == 0;
-      if (action->isSeparator() != separator || (!separator && (action->menu() != nullptr) != (items->submenu != nullptr))) {
+      if (action->isSeparator() != (std::strcmp(items->text, "-") == 0)) {
+        return false;
+      }
+      if (!action->isSeparator() && (action->menu() != nullptr) != (items->submenu != nullptr)) {
         return false;
       }
       ++items;
     }
     return !items || !items->text;
+  }
+
+  /**
+   * @brief Clear one level without deleting the notification menu or a pending deferred deletion.
+   * @param menu Menu to rebuild.
+   * @param actions Application actions at this level.
+   */
+  void clearApplicationMenu(QMenu &menu, const QList<QAction *> &actions) {
+    // clear() removes actions, but submenus created by addMenu() belong to the parent menu.
+    QList<QMenu *> submenus;
+    for (const auto *action : actions) {
+      if (auto *submenu = action->menu()) {
+        submenus.append(submenu);
+      }
+    }
+    menu.clear();
+    qDeleteAll(submenus);
   }
 
 #ifdef TRAY_ENABLE_TEST_HOOKS
@@ -298,11 +318,7 @@ void QtTrayMenu::updateMenu(QMenu &menu, struct tray_menu *items) {
   const bool hasFallback = fallbackMenu && actions.removeOne(fallbackMenu->menuAction());
   const bool reuse = matchesLayout(actions, items);
   if (!reuse) {
-    // clear() removes actions, but submenus created by addMenu() belong to the parent menu.
-    for (auto *action : actions) {
-      delete action->menu();
-    }
-    menu.clear();
+    clearApplicationMenu(menu, actions);
   }
 
   int index = 0;
