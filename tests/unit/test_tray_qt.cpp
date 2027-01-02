@@ -19,6 +19,7 @@
 #include <QApplication>
 #include <QMenu>
 #include <QPointer>
+#include <QVariant>
 
 // local includes
 #include "src/QtTrayMenu.h"
@@ -164,10 +165,16 @@ protected:
    * @brief Find this fixture's top-level menu without exposing Qt through the C API.
    * @return A guarded reference that becomes null if the menu is replaced.
    */
-  static QPointer<QMenu> FindMenu() {
+  QPointer<QMenu> FindMenu() const {
     const auto widgets = QApplication::topLevelWidgets();
     for (auto *widget : widgets) {
-      if (auto *menu = qobject_cast<QMenu *>(widget); menu && !menu->actions().isEmpty() && menu->actions().first()->text() == QStringLiteral("Clickable")) {
+      auto *menu = qobject_cast<QMenu *>(widget);
+      if (!menu || menu->actions().isEmpty()) {
+        continue;
+      }
+      // KDE can copy the labels into a second menu. Only the original points to this fixture's items.
+      const auto *first = menu->actions().first();
+      if (first->property("tray_menu_item").value<void *>() == menuItems.data()) {
         return menu;
       }
     }
@@ -416,6 +423,10 @@ TEST_F(TrayQtCoverageTest, StatusUpdatesPreserveMenuAndActionIdentity) {
 /** @brief A fallback notification is independent of the application menu and its cached actions. */
 TEST_F(TrayQtCoverageTest, KeepsFallbackNotificationAcrossMenuUpdates) {
   QtTrayMenu controller;
+  QMenu platformCopy;
+  platformCopy.addAction(QStringLiteral("Clickable"));
+  EXPECT_FALSE(FindMenu());
+
   ASSERT_EQ(controller.init(trayData, false), 0);
   const auto menu = FindMenu();
   ASSERT_TRUE(menu);
