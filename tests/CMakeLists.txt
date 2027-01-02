@@ -50,6 +50,7 @@ target_link_libraries(${PROJECT_NAME}
         Qt${TRAY_QT_VERSION}::Core
         Qt${TRAY_QT_VERSION}::Gui
         ${TEST_LIBS}
+        Qt${TRAY_QT_VERSION}::Widgets
         tray::tray
         lizardbyte::test_support
         gtest
@@ -58,7 +59,6 @@ target_compile_definitions(${PROJECT_NAME} PRIVATE TRAY_ENABLE_TEST_HOOKS)
 target_compile_definitions(${PROJECT_NAME} PUBLIC ${TEST_DEFINITIONS})
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_sources(${PROJECT_NAME} PRIVATE linux_main.cpp)
-    target_link_libraries(${PROJECT_NAME} Qt${TRAY_QT_VERSION}::Widgets)
     if(TARGET Qt${TRAY_QT_VERSION}::DBus)
         target_link_libraries(${PROJECT_NAME} Qt${TRAY_QT_VERSION}::DBus)
         target_compile_definitions(${PROJECT_NAME} PRIVATE TRAY_HAS_DBUS)
